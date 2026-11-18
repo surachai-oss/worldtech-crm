@@ -3210,3 +3210,215 @@ end;
 $$ language plpgsql volatile security definer set search_path = public;
 
 grant execute on function apply_cost_backfill(uuid, date, date, numeric, text) to authenticated;
+
+-- ======================================================================
+-- ตั้งต้นทุนสินค้า — ทางเข้าเดียว ไม่ต้องเลือกว่า "ล่วงหน้า" หรือ "ย้อนหลัง"
+-- ======================================================================
+-- คนกรอกบอกแค่ว่า "ทุนนี้ มีผลตั้งแต่วันที่เท่าไหร่" แล้วระบบทำสิ่งที่ทำให้ประโยคนั้นเป็นจริง
+--   วันอนาคต   → จดไว้ใน product_cost_schedules รอสลับเองเมื่อถึงวัน
+--   วันนี้      → เขียนลง product_costs เลย ออเดอร์ที่เปิดไปแล้วไม่ขยับ (ทุนถูกแช่ไว้ตั้งแต่ตอนเปิด)
+--   วันย้อนหลัง → เขียนลง product_costs + แก้ออเดอร์ที่เปิดตั้งแต่วันนั้นให้ใช้ทุนใหม่
+--
+-- เหตุผลที่รวมเป็นฟังก์ชันเดียว: สามอย่างนี้คือคำสั่งเดียวกันในหัวคนใช้ ("ทุนเดือนนี้เท่านี้")
+-- การให้เลือกโหมดเองคือการโยนรายละเอียดการทำงานภายในให้คนกรอกตัดสิน ซึ่งเขาไม่ควรต้องรู้
+
+alter table product_costs add column if not exists cost_effective_date date;
+
+-- แถวเดิมที่มีอยู่ก่อนคอลัมน์นี้ ใช้วันที่แก้ล่าสุดเป็นวันเริ่มมีผล จะได้ไม่มีช่องว่างในตาราง
+update product_costs set cost_effective_date = updated_at::date where cost_effective_date is null;
+
+create or replace function set_product_cost(
+  p_product_id uuid,
+  p_cost       numeric,
+  p_effective  date,
+  p_note       text default null
+) returns jsonb as $$
+declare
+  v_today  date := current_date;
+  v_code   text;
+  v_name   text;
+  v_prev   numeric;
+  v_lines  integer := 0;
+  v_orders integer := 0;
+  v_mode   text;
+begin
+  if not (is_admin() or is_finance()) then
+    raise exception 'แก้ต้นทุนได้เฉพาะฝ่ายบัญชีและผู้ดูแลระบบ';
+  end if;
+  if p_cost is null or p_cost < 0 then raise exception 'ต้นทุนต้องเป็นตัวเลขไม่ติดลบ'; end if;
+  if p_effective is null then raise exception 'ต้องระบุวันที่เริ่มมีผล'; end if;
+
+  select code into v_code from products where id = p_product_id;
+  if v_code is null then raise exception 'ไม่พบสินค้านี้'; end if;
+  select coalesce(full_name, email) into v_name from profiles where id = auth.uid();
+  select cost_price into v_prev from product_costs where product_id = p_product_id;
+
+  if p_effective > v_today then
+    insert into product_cost_schedules (product_id, effective_date, cost_price, note, created_by_name)
+    values (p_product_id, p_effective, p_cost, p_note, v_name)
+    on conflict (product_id, effective_date) do update
+      set cost_price      = excluded.cost_price,
+          note            = excluded.note,
+          created_by_name = excluded.created_by_name,
+          applied_at      = null,
+          updated_at      = now();
+    v_mode := 'scheduled';
+  else
+    insert into product_costs (product_id, cost_price, cost_effective_date, updated_by, updated_at)
+    values (p_product_id, p_cost, p_effective, coalesce(v_name, 'ระบบ'), now())
+    on conflict (product_id) do update
+      set cost_price          = excluded.cost_price,
+          cost_effective_date = excluded.cost_effective_date,
+          updated_by          = excluded.updated_by,
+          updated_at          = now();
+
+    if p_effective < v_today then
+      -- คง cost_factor_percent ของออเดอร์ไว้ (Grade B ที่คิด 70% ต้องยังเป็น 70% ของทุนใหม่)
+      with upd as (
+        update order_item_costs oic
+        set base_unit_cost = p_cost,
+            unit_cost      = round(p_cost * coalesce(oic.cost_factor_percent, 100) / 100, 4)
+        from order_items oi, orders o
+        where oic.order_item_id = oi.id
+          and o.id = oi.order_id
+          and oi.product_id = p_product_id
+          and o.created_at >= p_effective::timestamptz
+        returning o.id as oid
+      )
+      select count(*)::int, count(distinct oid)::int into v_lines, v_orders from upd;
+      v_mode := 'backfilled';
+    else
+      v_mode := 'applied';
+    end if;
+  end if;
+
+  insert into audit_logs (entity_type, entity_id, action, actor_id, actor_name, detail)
+  values ('product_cost', p_product_id, v_mode, auth.uid(), v_name,
+    'ตั้งต้นทุน ' || v_code || ' = ' || p_cost::text || ' มีผลตั้งแต่ ' || p_effective::text ||
+    case v_mode
+      when 'scheduled' then ' (รอถึงวัน ยังไม่เปลี่ยน)'
+      when 'applied'   then ' (มีผลทันที ออเดอร์ที่เปิดไปแล้วไม่กระทบ)'
+      else ' (แก้ออเดอร์ย้อนหลัง ' || v_orders::text || ' ใบ / ' || v_lines::text || ' บรรทัด)'
+    end ||
+    case when coalesce(btrim(p_note), '') <> '' then ' — ' || btrim(p_note) else '' end);
+
+  return jsonb_build_object('mode', v_mode, 'orders', v_orders, 'lines', v_lines,
+                            'prev_cost', v_prev, 'cost', p_cost, 'effective', p_effective);
+end;
+$$ language plpgsql volatile security definer set search_path = public;
+
+grant execute on function set_product_cost(uuid, numeric, date, text) to authenticated;
+
+-- ดูผลกระทบก่อนลงมือ รับได้ทีละหลายรายการ จะได้ใช้กับทั้งแก้รายตัวและอัปโหลดทั้งไฟล์
+create or replace function preview_cost_changes(p_items jsonb)
+returns table (
+  product_id   uuid,
+  product_code text,
+  product_name text,
+  mode         text,
+  old_cost     numeric,
+  new_cost     numeric,
+  effective    date,
+  order_count  integer,
+  line_count   integer
+) as $$
+begin
+  if not (is_admin() or is_finance()) then
+    raise exception 'ดูผลกระทบต้นทุนได้เฉพาะฝ่ายบัญชีและผู้ดูแลระบบ';
+  end if;
+
+  return query
+  select p.id, p.code, p.name,
+         case when it.eff > current_date then 'scheduled'
+              when it.eff = current_date then 'applied'
+              else 'backfilled' end,
+         pc.cost_price, it.cost, it.eff,
+         coalesce(agg.order_count, 0), coalesce(agg.line_count, 0)
+  from jsonb_to_recordset(p_items) as it(product_id uuid, cost numeric, eff date)
+  join products p on p.id = it.product_id
+  left join product_costs pc on pc.product_id = p.id
+  left join lateral (
+    select count(distinct o.id)::int as order_count, count(*)::int as line_count
+    from order_items oi
+    join orders o on o.id = oi.order_id
+    join order_item_costs oic on oic.order_item_id = oi.id
+    where oi.product_id = p.id
+      and it.eff < current_date
+      and o.created_at >= it.eff::timestamptz
+  ) agg on true
+  order by p.code;
+end;
+$$ language plpgsql stable security definer set search_path = public;
+
+grant execute on function preview_cost_changes(jsonb) to authenticated;
+
+-- อัปโหลดทั้งไฟล์ — วนเรียกตัวเดียวกับที่ใช้แก้รายตัว กติกาจึงเหมือนกันเป๊ะ ไม่มีทางหลุดกัน
+create or replace function set_product_costs_bulk(p_items jsonb, p_note text default null)
+returns jsonb as $$
+declare
+  it       record;
+  r        jsonb;
+  v_sched  integer := 0;
+  v_appl   integer := 0;
+  v_back   integer := 0;
+  v_orders integer := 0;
+  v_lines  integer := 0;
+begin
+  if not (is_admin() or is_finance()) then
+    raise exception 'แก้ต้นทุนได้เฉพาะฝ่ายบัญชีและผู้ดูแลระบบ';
+  end if;
+
+  for it in select * from jsonb_to_recordset(p_items) as x(product_id uuid, cost numeric, eff date) loop
+    r := set_product_cost(it.product_id, it.cost, it.eff, p_note);
+    case r->>'mode'
+      when 'scheduled' then v_sched := v_sched + 1;
+      when 'applied'   then v_appl  := v_appl  + 1;
+      else                  v_back  := v_back  + 1;
+    end case;
+    v_orders := v_orders + coalesce((r->>'orders')::int, 0);
+    v_lines  := v_lines  + coalesce((r->>'lines')::int, 0);
+  end loop;
+
+  return jsonb_build_object('scheduled', v_sched, 'applied', v_appl, 'backfilled', v_back,
+                            'orders', v_orders, 'lines', v_lines);
+end;
+$$ language plpgsql volatile security definer set search_path = public;
+
+grant execute on function set_product_costs_bulk(jsonb, text) to authenticated;
+
+-- ตัวที่ถึงกำหนดแล้วต้องบันทึกวันเริ่มมีผลลงไปด้วย ไม่งั้นตารางจะโชว์วันที่ผิด
+create or replace function apply_due_cost_schedules()
+returns integer as $$
+declare
+  r       record;
+  v_count integer := 0;
+begin
+  for r in
+    select distinct on (product_id) product_id, effective_date, cost_price, normal_selling_price, created_by_name
+    from product_cost_schedules
+    where applied_at is null and effective_date <= current_date
+    order by product_id, effective_date desc
+  loop
+    insert into product_costs (product_id, cost_price, cost_effective_date, normal_selling_price, updated_by, updated_at)
+    values (r.product_id, coalesce(r.cost_price, 0), r.effective_date, r.normal_selling_price, r.created_by_name, now())
+    on conflict (product_id) do update
+      set cost_price           = coalesce(r.cost_price, product_costs.cost_price),
+          cost_effective_date  = case when r.cost_price is not null then r.effective_date else product_costs.cost_effective_date end,
+          normal_selling_price = coalesce(r.normal_selling_price, product_costs.normal_selling_price),
+          updated_by           = coalesce(r.created_by_name, product_costs.updated_by),
+          updated_at           = now();
+  end loop;
+
+  update product_cost_schedules
+  set applied_at = now(), updated_at = now()
+  where applied_at is null and effective_date <= current_date;
+  get diagnostics v_count = row_count;
+
+  return v_count;
+end;
+$$ language plpgsql volatile security definer set search_path = public;
+
+grant execute on function apply_due_cost_schedules() to authenticated;
+
+-- เลิกใช้แล้ว — รวมเข้า set_product_cost ที่ตัดสินจากวันที่เริ่มมีผลแทน
+drop function if exists apply_cost_backfill(uuid, date, date, numeric, text);

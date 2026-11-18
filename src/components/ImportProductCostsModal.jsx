@@ -32,7 +32,7 @@ export default function ImportProductCostsModal({ products, marginSettings = [],
     setImporting(true)
     try {
       const n = await bulkUpsertProductCosts(parsed.validRows, currentUserName)
-      toast(lang === 'en' ? `Imported ${n} record(s) successfully` : `นำเข้าต้นทุนสำเร็จ ${n} รายการ`, 'success')
+      toast(lang === 'en' ? `Imported ${n} record(s) successfully` : `นำเข้าโครงสร้างราคาสำเร็จ ${n} รายการ`, 'success')
       onImported()
       onClose()
     } catch (err) {
@@ -46,7 +46,7 @@ export default function ImportProductCostsModal({ products, marginSettings = [],
     <div className="modal-overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
       <div className="modal" style={{ maxWidth: 720 }}>
         <div className="modal-header">
-          <div className="modal-title">{t('นำเข้าต้นทุนจากไฟล์')}</div>
+          <div className="modal-title">{t('นำเข้าโครงสร้างราคาจากไฟล์')}</div>
           <button className="modal-close" onClick={onClose}>×</button>
         </div>
         <div className="modal-body">

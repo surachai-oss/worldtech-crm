@@ -495,11 +495,6 @@ export const PRODUCT_COST_IMPORT_COLUMNS = [
     hint: 'ไว้ดูว่ากรอกถูกตัวไหม ตอนนำเข้าระบบไม่ได้ใช้ช่องนี้',
   },
   {
-    key: 'cost_price', label: 'ต้นทุน/ชิ้น', numeric: true,
-    required: 'บังคับ', example: '1850',
-    hint: 'ต้นทุนจริงต่อ 1 ชิ้น ต้องมากกว่า 0 — ถ้าจะกรอกแถวนี้ต้องมีช่องนี้เสมอ',
-  },
-  {
     key: 'normal_selling_price', label: 'ราคาขายปกติ', numeric: true,
     required: 'ไม่บังคับ', example: '2390',
     hint: 'ราคาที่ขายทั่วไป โชว์ให้เซลล์เห็นเป็นตัวเทียบ ไม่ได้เอาไปคำนวณ Margin',
@@ -592,11 +587,12 @@ function addCostHowToSheet(workbook, settings = []) {
   }
   const line = (text) => sheet.addRow([text])
 
-  title('วิธีกรอกไฟล์นำเข้าต้นทุนสินค้า')
+  title('วิธีกรอกไฟล์นำเข้าโครงสร้างราคา')
   line('• กรอกเฉพาะแถวของสินค้าที่ต้องการ แถวไหนปล่อยว่างทั้งแถวระบบจะข้ามให้ ไม่ขึ้นเป็นข้อผิดพลาด')
   line('• แถวที่กรอกจะเขียนทับค่าเดิมของสินค้านั้น (ค่าที่เห็นอยู่ในไฟล์คือค่าปัจจุบันในระบบ แก้ทับได้เลย)')
   line('• กรอกเป็นตัวเลขล้วน ไม่ต้องใส่ลูกน้ำ ไม่ต้องใส่คำว่าบาท และไม่ต้องใส่เครื่องหมาย %')
   line('• คอลัมน์พื้นเทา (รหัสสินค้า / ชื่อสินค้า) ห้ามแก้ ระบบใช้จับคู่กับสินค้าในระบบ')
+  line('• ไฟล์นี้ไม่มีช่องต้นทุน — ต้นทุนแก้ที่หน้า "ต้นทุนสินค้า" ที่เดียว เพราะต้องระบุวันที่เริ่มมีผลด้วยเสมอ')
   sheet.addRow([])
 
   title('แต่ละช่องกรอกอย่างไร')
@@ -701,7 +697,7 @@ export async function downloadProductCostTemplate(products = [], settings = []) 
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = 'template_นำเข้าต้นทุนสินค้า.xlsx'
+  a.download = 'template_นำเข้าโครงสร้างราคา.xlsx'
   a.click()
   URL.revokeObjectURL(url)
 }
@@ -747,9 +743,6 @@ export async function parseProductCostImportFile(file, productsByCode) {
       if (isNaN(n)) errors.push(`${c.label} ต้องเป็นตัวเลข`)
       else nums[c.key] = n
     })
-    if (nums.cost_price === null) errors.push('กรุณากรอกต้นทุน/ชิ้น')
-    else if (nums.cost_price <= 0) errors.push('ต้นทุน/ชิ้น ต้องมากกว่า 0')
-
     if (errors.length) { invalidRows.push({ row: i + 2, errors, data: row }); return }
 
     validRows.push({
@@ -757,7 +750,7 @@ export async function parseProductCostImportFile(file, productsByCode) {
       code: product.code,
       name: product.name,
       cost: {
-        cost_price: nums.cost_price,
+        // ไม่มี cost_price ตรงนี้โดยตั้งใจ — ต้นทุนมีทางเข้าทางเดียวคือหน้าต้นทุนสินค้า
         normal_selling_price: nums.normal_selling_price,
         target_margin_percent: nums.target_margin_percent,
         minimum_margin_percent: nums.minimum_margin_percent,
@@ -775,6 +768,215 @@ export async function parseProductCostImportFile(file, productsByCode) {
 
   return { validRows, invalidRows, skipped }
 }
+
+// ============================================================================
+// ===== นำเข้า/ส่งออกต้นทุนสินค้า =====
+// ============================================================================
+// แยกจากไฟล์โครงสร้างราคาโดยตั้งใจ เพราะต้นทุนมีสิ่งที่ช่องอื่นไม่มี คือ "วันที่เริ่มมีผล"
+// ซึ่งเปลี่ยนความหมายของการกรอกทั้งแถว — วันอนาคตคือจดรอ วันย้อนหลังคือไปแก้ออเดอร์ที่เปิดไปแล้ว
+// เอามาปนในไฟล์เดียวกับราคา จะกลายเป็นว่าแก้ Floor Price ทีเดียวแล้วออเดอร์เดือนที่แล้วขยับตาม
+
+const todayStr = () => new Date().toLocaleDateString('sv-SE')
+
+export const COST_IMPORT_COLUMNS = [
+  {
+    key: 'code', label: 'รหัสสินค้า', locked: true,
+    required: 'ระบบเติมให้', example: 'SKU-001',
+    hint: 'ห้ามแก้ — ระบบใช้ช่องนี้จับคู่กับสินค้าในระบบ ถ้าแก้แล้วไม่ตรงจะนำเข้าไม่ได้',
+  },
+  {
+    key: 'name', label: 'ชื่อสินค้า', locked: true,
+    required: 'ระบบเติมให้', example: 'ตู้เย็น 2 ประตู 15 คิว',
+    hint: 'ไว้ดูว่ากรอกถูกตัวไหม ตอนนำเข้าระบบไม่ได้ใช้ช่องนี้',
+  },
+  {
+    key: 'cost_price', label: 'ต้นทุน/ชิ้น', numeric: true,
+    required: 'บังคับ', example: '1850',
+    hint: 'ต้นทุนจริงต่อ 1 ชิ้น ไม่ติดลบ — แถวไหนไม่อยากเปลี่ยน ลบตัวเลขในช่องนี้ออกให้ว่าง ระบบจะข้ามแถวนั้น',
+  },
+  {
+    key: 'effective_date', label: 'มีผลตั้งแต่วันที่', required: 'บังคับ', example: '2026-12-01',
+    hint: 'รูปแบบ ปปปป-ดด-วว — วันอนาคต = จดไว้รอสลับเองเมื่อถึงวัน / วันนี้ = ใช้เลย ออเดอร์เก่าไม่กระทบ / วันย้อนหลัง = แก้ออเดอร์ที่เปิดตั้งแต่วันนั้นด้วย',
+  },
+]
+
+function addCostOnlyHowToSheet(workbook) {
+  const sheet = workbook.addWorksheet('วิธีกรอก')
+  sheet.columns = [{ width: 22 }, { width: 14 }, { width: 86 }, { width: 16 }]
+  const title = (text) => {
+    const r = sheet.addRow([text])
+    r.font = { bold: true, size: 12, color: { argb: 'FF1B315E' } }
+    sheet.addRow([])
+  }
+  const line = (text) => sheet.addRow([text])
+
+  title('วิธีกรอกไฟล์ต้นทุนสินค้า')
+  line('• ไฟล์นี้แก้ได้อย่างเดียวคือ "ต้นทุน/ชิ้น" กับ "มีผลตั้งแต่วันที่" — ราคาขาย Floor Price ขั้นบันได อยู่ที่หน้าโครงสร้างราคา')
+  line('• แถวไหนไม่ต้องการเปลี่ยน ลบตัวเลขในช่องต้นทุนออกให้ว่าง ระบบจะข้ามแถวนั้นไปเงียบๆ')
+  line('• ตัวเลขที่เห็นอยู่ในไฟล์คือต้นทุนปัจจุบันในระบบ แก้ทับได้เลย')
+  line('• กรอกเป็นตัวเลขล้วน ไม่ต้องใส่ลูกน้ำ ไม่ต้องใส่คำว่าบาท')
+  line('• คอลัมน์พื้นเทา (รหัสสินค้า / ชื่อสินค้า) ห้ามแก้ ระบบใช้จับคู่กับสินค้าในระบบ')
+  sheet.addRow([])
+
+  title('"มีผลตั้งแต่วันที่" ทำงานอย่างไร — อ่านข้อนี้ก่อนกรอก')
+  const head = sheet.addRow(['กรอกวันที่แบบไหน', 'ระบบทำอะไร', 'ออเดอร์ที่เปิดไปแล้ว'])
+  head.font = { bold: true }
+  head.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F3F6' } } })
+  const rules = [
+    ['วันในอนาคต', 'จดไว้ก่อน แล้วสลับให้เองเมื่อถึงวันนั้น — ใช้ตอนรู้ทุนรอบหน้าล่วงหน้า', 'ไม่กระทบ'],
+    ['วันนี้', 'เปลี่ยนทุนทันที', 'ไม่กระทบ (ทุนถูกแช่ไว้ตั้งแต่ตอนเปิดออเดอร์)'],
+    ['วันย้อนหลัง', 'เปลี่ยนทุนทันที แล้วไล่แก้ออเดอร์ที่เปิดตั้งแต่วันนั้นให้ใช้ทุนใหม่', 'กระทบ — กำไรและ Margin ของเดือนนั้นจะเปลี่ยนตาม'],
+  ]
+  rules.forEach(([a, b, c]) => {
+    const r = sheet.addRow([a, b, c])
+    r.getCell(1).font = { bold: true }
+    r.getCell(2).alignment = { wrapText: true, vertical: 'top' }
+    r.getCell(3).alignment = { wrapText: true, vertical: 'top' }
+  })
+  sheet.addRow([])
+  line('ตอนนำเข้า ระบบจะสรุปให้ดูก่อนว่าแถวไหนเข้าแบบไหน และกระทบออเดอร์กี่ใบ ก่อนให้กดยืนยัน')
+  sheet.addRow([])
+
+  title('แต่ละช่องกรอกอย่างไร')
+  const head2 = sheet.addRow(['ช่อง', 'ต้องกรอกไหม', 'กรอกอย่างไร', 'ตัวอย่าง'])
+  head2.font = { bold: true }
+  head2.eachCell(c => { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F3F6' } } })
+  COST_IMPORT_COLUMNS.forEach(c => {
+    const r = sheet.addRow([c.label, c.required || '', c.hint || '', c.example || ''])
+    r.getCell(3).alignment = { wrapText: true, vertical: 'top' }
+    r.getCell(1).font = { bold: true }
+  })
+  sheet.addRow([])
+
+  title('ข้อควรระวัง')
+  line('• ต้นทุนเป็นข้อมูลที่เซลล์ไม่เห็น ไฟล์นี้ไม่ควรส่งต่อออกนอกฝ่ายบัญชี')
+  line('• สินค้าที่ยังไม่มีต้นทุนจะไม่ขึ้นให้เซลล์เลือกในหน้าเช็คราคา')
+  line('• ทุกการเปลี่ยนต้นทุนถูกบันทึกไว้ในประวัติ ดูได้ที่ปุ่ม "Log" ของสินค้านั้น')
+}
+
+// products: [{ id, code, name, cost }] จาก fetchProductCosts — เติมต้นทุนปัจจุบันลงไปให้แก้ทับ
+export async function downloadCostTemplate(products = []) {
+  const workbook = new ExcelJS.Workbook()
+  const sheet = workbook.addWorksheet('กรอกต้นทุน')
+  sheet.columns = COST_IMPORT_COLUMNS.map(c => ({ header: c.label, key: c.key, width: c.key === 'name' ? 38 : 20 }))
+  sheet.getRow(1).font = { bold: true }
+  COST_IMPORT_COLUMNS.forEach((c, i) => {
+    if (c.hint) sheet.getCell(1, i + 1).note = `${c.required || ''}\n${c.hint}`
+  })
+
+  const today = todayStr()
+  products.forEach(p => {
+    sheet.addRow({
+      code: p.code,
+      name: p.name,
+      cost_price: p.cost?.cost_price ?? '',
+      effective_date: p.cost?.cost_effective_date || today,
+    })
+  })
+
+  ;[1, 2].forEach(col => {
+    sheet.getColumn(col).eachCell(cell => {
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F3F6' } }
+    })
+  })
+  sheet.getColumn(4).numFmt = '@'   // กันไม่ให้ Excel แปลงวันที่เป็นรูปแบบท้องถิ่นจนอ่านกลับไม่ได้
+
+  addCostOnlyHowToSheet(workbook)
+
+  const buffer = await workbook.xlsx.writeBuffer()
+  const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = 'ต้นทุนสินค้า.xlsx'
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+// Excel คืนค่าช่องวันที่มาได้ทั้ง Date object และ string แล้วแต่ว่าคนกรอกพิมพ์เองหรือเลือกจากปฏิทิน
+const toDateStr = (v) => {
+  if (v === null || v === undefined || v === '') return ''
+  if (v instanceof Date) return v.toLocaleDateString('sv-SE')
+  const s = String(v).trim()
+  const m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/)
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`
+  const d = new Date(s)
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString('sv-SE')
+}
+
+export async function parseCostImportFile(file, productsByCode) {
+  const rawRows = await readExcelRows(file, 'กรอกต้นทุน')
+  const labelToCol = {}
+  COST_IMPORT_COLUMNS.forEach(c => { labelToCol[c.label] = c })
+
+  const seenInFile = new Set()
+  const validRows = []
+  const invalidRows = []
+  let skipped = 0
+
+  rawRows.forEach((raw, i) => {
+    const row = {}
+    Object.entries(raw).forEach(([label, value]) => {
+      const col = labelToCol[String(label).trim()]
+      if (!col) return
+      row[col.key] = col.key === 'effective_date' ? toDateStr(value) : String(value ?? '').trim()
+    })
+
+    // ไม่ได้กรอกต้นทุน = ไม่ได้ตั้งใจแก้แถวนี้ ข้ามไปเงียบๆ (เทมเพลตแจกมาครบทุกสินค้า)
+    if (!row.cost_price) { skipped++; return }
+
+    const errors = []
+    const code = row.code || ''
+    const normCode = code.toLowerCase()
+    const product = normCode ? productsByCode.get(normCode) : null
+
+    if (!code) errors.push('ไม่มีรหัสสินค้าในแถวนี้')
+    else if (!product) errors.push('ไม่พบรหัสสินค้านี้ในระบบ (เพิ่มที่หน้าสินค้าก่อน)')
+    else if (seenInFile.has(normCode)) errors.push('รหัสสินค้าซ้ำกันในไฟล์นี้')
+    if (code) seenInFile.add(normCode)
+
+    const cost = Number(String(row.cost_price).replace(/,/g, ''))
+    if (isNaN(cost)) errors.push('ต้นทุน/ชิ้น ต้องเป็นตัวเลข')
+    else if (cost < 0) errors.push('ต้นทุน/ชิ้น ต้องไม่ติดลบ')
+
+    const eff = row.effective_date || ''
+    if (!eff) errors.push('ต้องกรอกวันที่เริ่มมีผล (รูปแบบ ปปปป-ดด-วว)')
+
+    if (errors.length) { invalidRows.push({ row: i + 2, errors, data: row }); return }
+
+    validRows.push({
+      product_id: product.id,
+      code: product.code,
+      name: product.name,
+      old_cost: product.cost?.cost_price ?? null,
+      cost,
+      eff,
+    })
+  })
+
+  return { validRows, invalidRows, skipped }
+}
+
+export const exportCostsToExcel = (products = []) =>
+  exportRowsToExcel(
+    [
+      { key: 'code', label: 'รหัสสินค้า' },
+      { key: 'name', label: 'ชื่อสินค้า' },
+      { key: 'category', label: 'หมวดหมู่' },
+      { key: 'cost_price', label: 'ต้นทุน/ชิ้น' },
+      { key: 'effective_date', label: 'มีผลตั้งแต่' },
+      { key: 'updated_by', label: 'อัปเดตโดย' },
+    ],
+    products.map(p => ({
+      code: p.code,
+      name: p.name,
+      category: p.category || '',
+      cost_price: p.cost?.cost_price ?? '',
+      effective_date: p.cost?.cost_effective_date || '',
+      updated_by: p.cost?.updated_by || '',
+    })),
+    'ต้นทุนสินค้า_ส่งออก.xlsx',
+  )
 
 // ============================================================================
 // ===== นำเข้า/ส่งออกเอกสารเป็นชุด: ดีล · ใบเสนอราคา · ออเดอร์ =====

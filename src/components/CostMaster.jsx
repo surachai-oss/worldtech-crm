@@ -1,19 +1,25 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   fetchProductCosts, upsertProductCost, updateProductMeta, applyDueCostSchedules,
+  // ต้นทุนไม่ได้แก้จากหน้านี้แล้ว อยู่ที่หน้า "ต้นทุนสินค้า" ที่เดียว
   fetchMarginSettings, updateMarginSetting, applyStandardPriceTiers,
   STANDARD_PRICE_TIERS, PRODUCT_COST_STATUS_OPTIONS
 } from '../lib/api'
 import { fmtCurrency } from '../lib/format'
 import { useUi } from './UiContext'
 import { useLanguage } from './LanguageContext'
-import CostScheduleCard from './CostScheduleCard'
 import ImportProductCostsModal from './ImportProductCostsModal'
 import CostHistoryModal from './CostHistoryModal'
 import PriceTierModal from './PriceTierModal'
 
+// โครงสร้างราคา — ทุกอย่างที่ใช้คำนวณราคา ยกเว้นตัวต้นทุนเอง
+//
+// ต้นทุนถูกแยกไปอยู่หน้า "ต้นทุนสินค้า" เพราะมันมีสิ่งที่ช่องอื่นไม่มี คือวันที่เริ่มมีผล
+// ซึ่งอาจย้อนไปแก้ออเดอร์ที่เปิดไปแล้ว ถ้าปนอยู่ในฟอร์มเดียวกับ Floor Price
+// คนแก้ Floor Price จะเผลอทำให้กำไรเดือนที่ปิดไปแล้วขยับโดยไม่รู้ตัว
+// หน้านี้ยังโชว์ต้นทุนให้ดูประกอบ (อ่านอย่างเดียว) เพราะเกือบทุกช่องในหน้านี้ตัดสินจากต้นทุน
+//
 // หน้านี้เห็นได้เฉพาะบัญชี/แอดมิน (บังคับจริงด้วย RLS ของ product_costs — เซลล์ยิง API ตรงก็อ่านไม่ได้)
-// เป็นแหล่งข้อมูลเดียวที่หน้า "เช็คราคา" ใช้คำนวณ
 
 const num = (v) => (v === '' || v === null || v === undefined ? null : Number(v))
 const pct = (n) => (n === null || n === undefined || n === '' ? '-' : `${Number(n).toFixed(2)}%`)
@@ -163,7 +169,6 @@ function CostModal({ product, onClose, onSave }) {
   const c = product.cost || {}
   const [f, setF] = useState(() => ({
     ...EMPTY,
-    cost_price: c.cost_price ?? '',
     normal_selling_price: c.normal_selling_price ?? '',
     target_margin_percent: c.target_margin_percent ?? '',
     minimum_margin_percent: c.minimum_margin_percent ?? '',
@@ -181,8 +186,8 @@ function CostModal({ product, onClose, onSave }) {
 
   // เตือนล่วงหน้าตามข้อควรระวังใน requirement — ไม่บล็อกการบันทึก แค่ให้บัญชีเห็นก่อน
   const warnings = []
-  if (!(Number(f.cost_price) > 0)) warnings.push(t('ต้นทุนต้องมากกว่า 0 ไม่งั้นสินค้านี้จะยังคำนวณราคาไม่ได้'))
-  if (f.floor_price !== '' && Number(f.floor_price) < Number(f.cost_price || 0)) {
+  if (!(Number(c.cost_price) > 0)) warnings.push(t('สินค้านี้ยังไม่มีต้นทุน จะยังคำนวณราคาไม่ได้ — ไปกรอกที่หน้าต้นทุนสินค้าก่อน'))
+  if (f.floor_price !== '' && Number(f.floor_price) < Number(c.cost_price || 0)) {
     warnings.push(t('Floor Price ต่ำกว่าต้นทุน'))
   }
   if (f.minimum_margin_percent !== '' && f.target_margin_percent !== '' &&
@@ -194,18 +199,21 @@ function CostModal({ product, onClose, onSave }) {
     <div className="modal-overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
       <div className="modal">
         <div className="modal-header">
-          <div className="modal-title">{t('ต้นทุนสินค้า')} — {product.code} {product.name}</div>
+          <div className="modal-title">{t('โครงสร้างราคา')} — {product.code} {product.name}</div>
           <button className="modal-close" onClick={onClose}>×</button>
         </div>
         <div className="modal-body">
           <div className="form-row">
             <div className="form-group">
-              <label className="form-label required">{t('ต้นทุน/ชิ้น')}</label>
-              <input className="form-control" type="number" step="0.01" min="0" value={f.cost_price} onChange={set('cost_price')} autoFocus />
+              <label className="form-label">{t('ต้นทุน/ชิ้น')}</label>
+              <input className="form-control" value={c.cost_price != null ? fmtCurrency(c.cost_price) : t('ยังไม่ได้กรอก')} disabled readOnly />
+              <div style={{ fontSize: 11, color: 'var(--text-light)', marginTop: 4 }}>
+                {t('แก้ได้ที่หน้า "ต้นทุนสินค้า" — ที่นั่นต้องระบุวันที่เริ่มมีผล เพราะอาจกระทบออเดอร์ที่เปิดไปแล้ว')}
+              </div>
             </div>
             <div className="form-group">
               <label className="form-label">{t('ราคาขายปกติ')}</label>
-              <input className="form-control" type="number" step="0.01" min="0" value={f.normal_selling_price} onChange={set('normal_selling_price')} />
+              <input className="form-control" type="number" step="0.01" min="0" autoFocus value={f.normal_selling_price} onChange={set('normal_selling_price')} />
             </div>
           </div>
           <div className="form-row">
@@ -390,7 +398,6 @@ export default function CostMaster({ currentUserName }) {
     setModal(null)
     try {
       await upsertProductCost(product.id, {
-        cost_price: num(f.cost_price) ?? 0,
         normal_selling_price: num(f.normal_selling_price),
         target_margin_percent: num(f.target_margin_percent),
         minimum_margin_percent: num(f.minimum_margin_percent),
@@ -440,11 +447,11 @@ export default function CostMaster({ currentUserName }) {
       {help && <HelpPopup help={COLUMN_HELP[help]} onClose={() => setHelp(null)} />}
       <div className="section-header">
         <div className="section-title">
-          {t('ต้นทุนสินค้า')} <span style={{ fontSize: 13, color: 'var(--text-light)', fontWeight: 400 }}>({rows.length} {t('รายการ')})</span>
+          {t('โครงสร้างราคา')} <span style={{ fontSize: 13, color: 'var(--text-light)', fontWeight: 400 }}>({rows.length} {t('รายการ')})</span>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           {missingCount > 0 && (
-            <span className="badge badge-orange">{t('ยังไม่ได้กรอกต้นทุน')} {missingCount} {t('รายการ')}</span>
+            <span className="badge badge-orange" title={t('กรอกได้ที่หน้าต้นทุนสินค้า')}>{t('ยังไม่มีต้นทุน')} {missingCount} {t('รายการ')}</span>
           )}
           <button className="btn btn-outline btn-sm" onClick={applyStandardToAll} disabled={applyingTiers}>
             {applyingTiers ? t('กำลังตั้งค่า...') : t('ตั้งขั้นบันไดมาตรฐานให้ทุกสินค้า')}
@@ -455,10 +462,10 @@ export default function CostMaster({ currentUserName }) {
 
       <div style={{ fontSize: 12, color: 'var(--text-light)', marginBottom: 12 }}>
         {t('ข้อมูลในหน้านี้เห็นได้เฉพาะบัญชีและแอดมิน — เซลล์เห็นแค่ผลลัพธ์การคำนวณในหน้า "เช็คราคา" ไม่เห็นตัวเลขต้นทุน')}
+        <br />{t('ต้นทุน/ชิ้น ในตารางนี้อ่านอย่างเดียว แก้ได้ที่หน้า "ต้นทุนสินค้า" ซึ่งต้องระบุวันที่เริ่มมีผลด้วยเสมอ')}
       </div>
 
       {settings.length > 0 && <MarginSettingsCard rows={settings} onSave={onSaveSetting} />}
-      <CostScheduleCard products={rows} currentUserName={currentUserName} onApplied={load} />
 
       {modal && <CostModal product={modal} onClose={() => setModal(null)} onSave={onSave} />}
       {showImport && (
@@ -526,7 +533,7 @@ export default function CostMaster({ currentUserName }) {
                       </td>
                       <td style={{ fontSize: 11, color: 'var(--text-light)' }}>{c?.updated_by || '-'}</td>
                       <td className="td-actions cm-actions">
-                        <button className="btn btn-outline btn-xs" onClick={() => setModal(r)}>{hasCost ? t('แก้ไข') : t('กรอกต้นทุน')}</button>
+                        <button className="btn btn-outline btn-xs" onClick={() => setModal(r)}>{t('แก้ไข')}</button>
                         {hasCost && <button className="btn btn-outline btn-xs" onClick={() => setTierProduct(r)}>{t('ขั้นบันได')}{r.tiers?.length ? ` (${r.tiers.length})` : ''}</button>}
                         {hasCost && <button className="btn btn-outline btn-xs" onClick={() => setHistoryProduct(r)}>Log</button>}
                       </td>

@@ -19,6 +19,7 @@ import FinanceReview from './components/FinanceReview'
 import AccountingDocuments from './components/AccountingDocuments'
 import PriceCheck from './components/PriceCheck'
 import CostMaster from './components/CostMaster'
+import CostPage from './components/CostPage'
 import Catalogs from './components/Catalogs'
 import CatalogBuilder from './components/CatalogBuilder'
 import NotificationBell from './components/NotificationBell'
@@ -452,6 +453,7 @@ function AppInner({ session }) {
             <CatalogBuilder catalogId={currentCatalogId} perm={perm} currentUser={currentUser} onBack={() => nav('catalogs')} />
           )}
           {view === 'price-check' && !isFinance && <PriceCheck perm={perm} />}
+          {view === 'cost' && (isFinance || isAdmin) && <CostPage currentUserName={currentUser.name} />}
           {view === 'cost-master' && (isFinance || isAdmin) && <CostMaster currentUserName={currentUser.name} />}
           {view === 'finance-review' && (isFinance || isAdmin) && (
             <FinanceReview reloadKey={reloadKey} currentUserName={currentUser.name} perm={perm} onApprove={actions.approvePayment} onNeedInfo={actions.needInfoPayment} onMismatch={actions.mismatchPayment} onReject={actions.rejectPayment} onDelete={actions.deletePaymentRequestRow} />

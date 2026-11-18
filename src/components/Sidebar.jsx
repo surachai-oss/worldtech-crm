@@ -18,8 +18,14 @@ export default function Sidebar({ activeView, onNav, user, isAdmin, isFinance, o
   const { lang, setLang, t } = useLanguage()
   const name = user?.name || (lang === 'en' ? 'User' : 'ผู้ใช้งาน')
   // เมนู "ตรวจสอบยอดโอน"/"เอกสารบัญชี" ให้เห็นเฉพาะฝ่ายบัญชี/แอดมิน — เซลล์ทำ/ติดตามคำขอตรวจยอดที่หน้า "ออเดอร์" แทนแล้ว จึงไม่มีเมนูนี้ให้เห็นเลยถ้าไม่ใช่บัญชี/แอดมิน
-  // "ต้นทุนสินค้า" = Cost Master ของระบบเช็คราคา — บัญชี/แอดมินเท่านั้น (เซลล์เห็นแต่ผลลัพธ์ ไม่เห็นต้นทุน)
-  const financeItems = (isFinance || isAdmin) ? [{ id: 'finance-review', label: 'ตรวจสอบยอดโอน' }, { id: 'accounting-documents', label: 'เอกสารบัญชี' }, { id: 'cost-master', label: 'ต้นทุนสินค้า' }] : []
+  // สองหน้านี้บัญชี/แอดมินเท่านั้น (เซลล์เห็นแต่ผลลัพธ์การคำนวณ ไม่เห็นตัวเลขต้นทุน)
+  const financeItems = (isFinance || isAdmin) ? [
+    { id: 'finance-review', label: 'ตรวจสอบยอดโอน' },
+    { id: 'accounting-documents', label: 'เอกสารบัญชี' },
+    // ต้นทุนแยกจากโครงสร้างราคา เพราะต้นทุนมีวันที่เริ่มมีผลซึ่งย้อนไปแก้ออเดอร์เก่าได้
+    { id: 'cost', label: 'ต้นทุนสินค้า' },
+    { id: 'cost-master', label: 'โครงสร้างราคา' },
+  ] : []
   const financeSection = financeItems.length ? { section: 'การเงิน', items: financeItems } : null
 
   // ฝ่ายบัญชี (finance ที่ไม่ใช่ admin) ทำงานแค่ตรวจสอบยอดโอน/ออกเอกสารบัญชี + ดูข้อมูลบริษัทลูกค้าเพื่อเทียบข้อมูลกับเซลล์

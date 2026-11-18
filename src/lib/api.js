@@ -1566,16 +1566,25 @@ export const applyDueCostSchedules = async () => {
   }
 }
 
-// ปรับต้นทุนย้อนหลังของออเดอร์ที่เปิดไปแล้ว — ใช้ตอนต้นทุนจริงเพิ่งรู้ทีหลัง
-// แยกดูก่อนกับลงมือจริงออกจากกัน เพราะมันเปลี่ยนตัวเลขกำไรของเดือนที่ปิดไปแล้ว
+// ===== ตั้งต้นทุน: ทางเข้าเดียว =====
+// คนกรอกบอกแค่ "ทุนนี้มีผลตั้งแต่วันไหน" ฝั่งฐานข้อมูลตัดสินเองว่าต้องจดรอ ใช้เลย หรือย้อนไปแก้ออเดอร์
+// อย่าเพิ่มทางเข้าอื่นมาเขียน product_costs.cost_price ตรงๆ ไม่งั้นกติกาจะหลุดกันทันที
+export const setProductCost = (productId, cost, effective, note) =>
+  supabase.rpc('set_product_cost', {
+    p_product_id: productId, p_cost: cost, p_effective: effective, p_note: note || null,
+  }).then(handle)
+
+export const setProductCostsBulk = (items, note) =>
+  supabase.rpc('set_product_costs_bulk', { p_items: items, p_note: note || null }).then(handle)
+
+// items = [{ product_id, cost, eff }] — ใช้ได้ทั้งตอนแก้รายตัวและตอนอัปโหลดทั้งไฟล์
+export const previewCostChanges = (items) =>
+  supabase.rpc('preview_cost_changes', { p_items: items }).then(handle)
+
+// รายออเดอร์ ใช้กางให้ดูว่าใบไหนบ้างที่จะถูกแก้ ตอนวันที่เริ่มมีผลเป็นวันย้อนหลัง
 export const previewCostBackfill = (productId, from, to, cost) =>
   supabase.rpc('preview_cost_backfill', {
     p_product_id: productId, p_from: from, p_to: to, p_cost: cost,
-  }).then(handle)
-
-export const applyCostBackfill = (productId, from, to, cost, reason) =>
-  supabase.rpc('apply_cost_backfill', {
-    p_product_id: productId, p_from: from, p_to: to, p_cost: cost, p_reason: reason,
   }).then(handle)
 
 export async function fetchCostSchedules() {
@@ -1599,9 +1608,13 @@ export const saveCostSchedule = (row) =>
 export const deleteCostSchedule = (id) =>
   supabase.from('product_cost_schedules').delete().eq('id', id).then(handle)
 
+// ตัว cost_price ถูกกันไว้โดยตั้งใจ — ต้นทุนมีทางเข้าทางเดียวคือ setProductCost ที่บังคับให้ระบุวันเริ่มมีผล
+// ถ้าปล่อยให้ฟอร์มโครงสร้างราคาเขียนทับได้ วันเริ่มมีผลในตารางจะโกหกทันที
+const withoutCost = (fields) => { const { cost_price, cost_effective_date, ...rest } = fields || {}; return rest }
+
 export const upsertProductCost = (productId, fields, updatedBy) =>
   supabase.from('product_costs')
-    .upsert({ ...fields, product_id: productId, updated_by: updatedBy || null }, { onConflict: 'product_id' })
+    .upsert({ ...withoutCost(fields), product_id: productId, updated_by: updatedBy || null }, { onConflict: 'product_id' })
     .select().single().then(handle)
 
 // category/brand อยู่ที่ตาราง products (เซลล์เห็นได้) ไม่ใช่ที่ตารางต้นทุน
@@ -1619,7 +1632,7 @@ export const updateMarginSetting = (key, value, updatedBy) =>
 // นำเข้าต้นทุนหลายรายการพร้อมกัน — upsert ทับของเดิมตาม product_id (RLS จำกัดให้เฉพาะบัญชี/แอดมิน)
 // ช่องที่เว้นว่างในไฟล์มาเป็น null และถูกเขียนทับจริง (ตั้งใจ: ไฟล์คือแหล่งข้อมูลล่าสุดของแถวนั้น)
 export async function bulkUpsertProductCosts(rows, updatedBy) {
-  const costs = rows.map(r => ({ ...r.cost, product_id: r.product_id, updated_by: updatedBy || null }))
+  const costs = rows.map(r => ({ ...withoutCost(r.cost), product_id: r.product_id, updated_by: updatedBy || null }))
   await supabase.from('product_costs').upsert(costs, { onConflict: 'product_id' }).then(handle)
 
   // ขั้นบันได: ช่องไหนไม่ได้กรอกในไฟล์ ตัวแยกไฟล์เติมค่ามาตรฐานมาให้แล้ว (ดู parseProductCostImportFile)
