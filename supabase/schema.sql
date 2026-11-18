@@ -3119,3 +3119,94 @@ end;
 $$ language plpgsql volatile security definer set search_path = public;
 
 grant execute on function apply_due_cost_schedules() to authenticated;
+
+-- ===== ปรับต้นทุนย้อนหลังของออเดอร์ที่เปิดไปแล้ว =====
+-- ปกติต้นทุนถูกแช่ไว้ตั้งแต่ตอนเปิดออเดอร์ ซึ่งเป็นสิ่งที่กันรายงานเก่าไม่ให้เปลี่ยนเอง
+-- แต่บางครั้งต้นทุนจริงเพิ่งรู้ทีหลัง (เช่นใบแจ้งหนี้ซัพพลายเออร์มาช้า) ตัวเลขที่แช่ไว้จึงผิดมาตั้งแต่ต้น
+-- สองฟังก์ชันนี้เปิดทางให้แก้ย้อนหลังแบบตั้งใจ แยกขั้นดูก่อนกับขั้นลงมือออกจากกันชัดเจน
+--
+-- คง cost_factor_percent ของออเดอร์ไว้ (เช่น Grade B คิด 70%) โดยเปลี่ยนเฉพาะต้นทุนเต็ม
+-- แล้วคำนวณ unit_cost ใหม่จากสัดส่วนเดิม ไม่งั้นการปรับย้อนหลังจะไปล้างการปรับ Grade B ทิ้ง
+
+create or replace function preview_cost_backfill(
+  p_product_id uuid, p_from date, p_to date, p_cost numeric
+) returns table (
+  order_id      uuid,
+  order_no      text,
+  order_date    timestamptz,
+  order_status  text,
+  cost_factor   numeric,
+  quantity      numeric,
+  sales         numeric,
+  old_cost      numeric,
+  new_cost      numeric
+) as $$
+begin
+  if not (is_admin() or is_finance()) then
+    raise exception 'ปรับต้นทุนย้อนหลังได้เฉพาะฝ่ายบัญชีและผู้ดูแลระบบ';
+  end if;
+  if p_cost is null or p_cost < 0 then raise exception 'ต้นทุนใหม่ต้องเป็นตัวเลขไม่ติดลบ'; end if;
+  if p_from is null or p_to is null then raise exception 'ต้องระบุช่วงวันที่'; end if;
+
+  return query
+  select o.id, o.order_no, o.created_at, o.status,
+         coalesce(oic.cost_factor_percent, 100),
+         sum(oi.quantity),
+         sum(oi.quantity * oi.unit_price),
+         sum(oi.quantity * coalesce(oic.unit_cost, 0)),
+         sum(oi.quantity * round(p_cost * coalesce(oic.cost_factor_percent, 100) / 100, 4))
+  from orders o
+  join order_items oi on oi.order_id = o.id
+  join order_item_costs oic on oic.order_item_id = oi.id
+  where oi.product_id = p_product_id
+    and o.created_at >= p_from::timestamptz
+    and o.created_at < (p_to::timestamptz + interval '1 day')
+  group by o.id, o.order_no, o.created_at, o.status, coalesce(oic.cost_factor_percent, 100)
+  order by o.created_at desc;
+end;
+$$ language plpgsql stable security definer set search_path = public;
+
+grant execute on function preview_cost_backfill(uuid, date, date, numeric) to authenticated;
+
+create or replace function apply_cost_backfill(
+  p_product_id uuid, p_from date, p_to date, p_cost numeric, p_reason text
+) returns integer as $$
+declare
+  v_rows  integer := 0;
+  v_name  text;
+  v_code  text;
+begin
+  if not (is_admin() or is_finance()) then
+    raise exception 'ปรับต้นทุนย้อนหลังได้เฉพาะฝ่ายบัญชีและผู้ดูแลระบบ';
+  end if;
+  if p_cost is null or p_cost < 0 then raise exception 'ต้นทุนใหม่ต้องเป็นตัวเลขไม่ติดลบ'; end if;
+  if p_from is null or p_to is null then raise exception 'ต้องระบุช่วงวันที่'; end if;
+  if coalesce(btrim(p_reason), '') = '' then raise exception 'ต้องระบุเหตุผลที่ปรับย้อนหลัง'; end if;
+
+  select code into v_code from products where id = p_product_id;
+  if v_code is null then raise exception 'ไม่พบสินค้านี้'; end if;
+
+  update order_item_costs oic
+  set base_unit_cost = p_cost,
+      -- คงสัดส่วนเดิมของออเดอร์ไว้ (Grade B ที่ปรับ 70% ต้องยังเป็น 70% ของทุนใหม่)
+      unit_cost = round(p_cost * coalesce(oic.cost_factor_percent, 100) / 100, 4)
+  from order_items oi, orders o
+  where oic.order_item_id = oi.id
+    and o.id = oi.order_id
+    and oi.product_id = p_product_id
+    and o.created_at >= p_from::timestamptz
+    and o.created_at < (p_to::timestamptz + interval '1 day');
+  get diagnostics v_rows = row_count;
+
+  select coalesce(full_name, email) into v_name from profiles where id = auth.uid();
+  insert into audit_logs (entity_type, entity_id, action, actor_id, actor_name, detail)
+  values ('product_cost', p_product_id, 'backfill', auth.uid(), v_name,
+          'ปรับต้นทุนย้อนหลัง ' || v_code || ' เป็น ' || p_cost::text ||
+          ' สำหรับออเดอร์ ' || p_from::text || ' ถึง ' || p_to::text ||
+          ' จำนวน ' || v_rows::text || ' บรรทัด — เหตุผล: ' || btrim(p_reason));
+
+  return v_rows;
+end;
+$$ language plpgsql volatile security definer set search_path = public;
+
+grant execute on function apply_cost_backfill(uuid, date, date, numeric, text) to authenticated;

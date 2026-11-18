@@ -1566,6 +1566,18 @@ export const applyDueCostSchedules = async () => {
   }
 }
 
+// ปรับต้นทุนย้อนหลังของออเดอร์ที่เปิดไปแล้ว — ใช้ตอนต้นทุนจริงเพิ่งรู้ทีหลัง
+// แยกดูก่อนกับลงมือจริงออกจากกัน เพราะมันเปลี่ยนตัวเลขกำไรของเดือนที่ปิดไปแล้ว
+export const previewCostBackfill = (productId, from, to, cost) =>
+  supabase.rpc('preview_cost_backfill', {
+    p_product_id: productId, p_from: from, p_to: to, p_cost: cost,
+  }).then(handle)
+
+export const applyCostBackfill = (productId, from, to, cost, reason) =>
+  supabase.rpc('apply_cost_backfill', {
+    p_product_id: productId, p_from: from, p_to: to, p_cost: cost, p_reason: reason,
+  }).then(handle)
+
 export async function fetchCostSchedules() {
   const res = await supabase.from('product_cost_schedules')
     .select('*, product:products(id,code,name)')

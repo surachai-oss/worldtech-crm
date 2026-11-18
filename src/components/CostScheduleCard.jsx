@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { fetchCostSchedules, saveCostSchedule, deleteCostSchedule } from '../lib/api'
 import { fmtCurrency, fmtDate } from '../lib/format'
 import SearchableSelect from './SearchableSelect'
+import CostBackfillModal from './CostBackfillModal'
 import { useUi } from './UiContext'
 import { useLanguage } from './LanguageContext'
 
@@ -40,6 +41,7 @@ export default function CostScheduleCard({ products = [], currentUserName, onApp
   const [open, setOpen] = useState(false)      // กางฟอร์มเพิ่มรายการ
   const [f, setF] = useState(() => ({ ...EMPTY, effective_date: nextMonthFirst() }))
   const [saving, setSaving] = useState(false)
+  const [backfill, setBackfill] = useState(false)
 
   const load = async () => {
     setLoading(true)
@@ -102,6 +104,10 @@ export default function CostScheduleCard({ products = [], currentUserName, onApp
 
   return (
     <div className="card" style={{ marginBottom: 14 }}>
+      {backfill && (
+        <CostBackfillModal products={products} onClose={() => setBackfill(false)}
+          onDone={() => { load(); onApplied?.() }} />
+      )}
       <div className="card-header" style={{ flexWrap: 'wrap', gap: 10 }}>
         <div>
           <div className="card-title">{t('ตั้งต้นทุนล่วงหน้า')}</div>
@@ -109,9 +115,13 @@ export default function CostScheduleCard({ products = [], currentUserName, onApp
             {t('กรอกทุนของรอบถัดไปไว้ก่อน ระบบสลับให้เองเมื่อถึงวันที่กำหนด — ออเดอร์ที่เปิดไปแล้วใช้ทุนเดิมเสมอ ไม่กระทบ')}
           </div>
         </div>
-        <button className="btn btn-outline btn-sm" onClick={() => setOpen(v => !v)}>
-          {open ? t('ปิดฟอร์ม') : t('+ ตั้งทุนล่วงหน้า')}
-        </button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          {/* คนละเรื่องกับการตั้งล่วงหน้า — อันนี้ไปแก้ออเดอร์ที่เปิดไปแล้ว จึงแยกปุ่มและมีพรีวิวบังคับ */}
+          <button className="btn btn-outline btn-sm" onClick={() => setBackfill(true)}>{t('ปรับทุนย้อนหลัง')}</button>
+          <button className="btn btn-outline btn-sm" onClick={() => setOpen(v => !v)}>
+            {open ? t('ปิดฟอร์ม') : t('+ ตั้งทุนล่วงหน้า')}
+          </button>
+        </div>
       </div>
 
       <div className="card-body">
