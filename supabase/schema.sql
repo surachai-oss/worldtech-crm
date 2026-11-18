@@ -3042,3 +3042,80 @@ grant execute on function margin_order_report_mine(date, date) to authenticated;
 -- เก็บเป็นธงรายบรรทัด ไม่ใช่รายสินค้า เพราะสินค้าตัวเดียวกันใบนี้แถม ใบหน้าขายจริงก็มี
 -- รายงานจะตัดบรรทัดที่ติ๊กออกจากการคิด Margin แล้วแสดงต้นทุนของแถมแยกไว้ต่างหาก ไม่ได้ทำให้หายไปเฉยๆ
 alter table order_items add column if not exists is_freebie boolean not null default false;
+
+-- ============================================================================
+-- ===== ตั้งต้นทุนล่วงหน้า (ปรับทุนรอบใหม่ทุกต้นเดือน) =====
+-- ============================================================================
+-- ออเดอร์เก่าปลอดภัยอยู่แล้ว เพราะ trg_order_items_cost เก็บสำเนาต้นทุนลงใน order_item_costs
+-- ตั้งแต่ตอนเปิดออเดอร์ และรายงานกำไรทุกตัวอ่านจากสำเนานั้น ไม่เคยอ่าน product_costs สด
+-- สิ่งที่ยังทำไม่ได้คือ "กรอกทุนของเดือนหน้าไว้ล่วงหน้า แล้วให้สลับเองเมื่อถึงวัน"
+-- ของเดิมพอกดบันทึกคือมีผลทันที ต้องรอมานั่งแก้ตอนเที่ยงคืนเอง
+--
+-- ตารางนี้เก็บ "ทุนที่จะใช้ตั้งแต่วันไหน" ไว้ล่วงหน้า แล้วมีฟังก์ชันย้ายเข้า product_costs
+-- เมื่อถึงกำหนด การย้ายจะไปกระตุ้น trigger เดิมของ product_costs ที่บันทึก product_cost_history ให้เอง
+-- จึงยังตอบได้เหมือนเดิมว่าทุนเปลี่ยนเมื่อไร โดยใคร
+
+create table if not exists product_cost_schedules (
+  id                   uuid primary key default uuid_generate_v4(),
+  product_id           uuid not null references products(id) on delete cascade,
+  effective_date       date not null,                 -- เริ่มใช้ทุนนี้ตั้งแต่วันนี้เป็นต้นไป
+  cost_price           numeric,                       -- ว่าง = ไม่เปลี่ยนต้นทุน
+  normal_selling_price numeric,                       -- ว่าง = ไม่เปลี่ยนราคาขายปกติ
+  note                 text,
+  applied_at           timestamptz,                   -- ว่าง = ยังไม่ถึงกำหนด/ยังไม่ถูกนำไปใช้
+  created_by_name      text,
+  created_at           timestamptz default now(),
+  updated_at           timestamptz default now(),
+  -- สินค้าหนึ่งตัวมีได้แค่หนึ่งรายการต่อวัน กันตั้งซ้อนกันเองจนไม่รู้ว่าอันไหนจะชนะ
+  unique (product_id, effective_date)
+);
+
+create index if not exists idx_cost_schedules_due
+  on product_cost_schedules (effective_date) where applied_at is null;
+
+alter table product_cost_schedules enable row level security;
+-- อ่าน/แก้ได้เฉพาะบัญชีกับแอดมิน เหมือน product_costs — เซลล์ไม่ควรเห็นตัวเลขต้นทุน
+drop policy if exists "cost_schedules read"  on product_cost_schedules;
+drop policy if exists "cost_schedules write" on product_cost_schedules;
+create policy "cost_schedules read"  on product_cost_schedules for select using (is_admin() or is_finance());
+create policy "cost_schedules write" on product_cost_schedules for all
+  using (is_admin() or is_finance()) with check (is_admin() or is_finance());
+
+-- ย้ายรายการที่ถึงกำหนดแล้วเข้า product_costs แล้วทำเครื่องหมายว่าใช้ไปแล้ว
+-- security definer และไม่เช็คสิทธิ์ เพราะเซลล์ที่กดเปิดออเดอร์ต้องเรียกได้ด้วย
+-- ปลอดภัย เพราะมันแค่ย้ายค่าที่บัญชีตั้งไว้ล่วงหน้าแล้วเข้าที่ ไม่ได้เปิดให้ใครกำหนดตัวเลขใหม่
+-- และตัวฟังก์ชันไม่คืนตัวเลขต้นทุนออกมา คืนแค่จำนวนรายการที่ย้าย
+create or replace function apply_due_cost_schedules()
+returns integer as $$
+declare
+  r record;
+  v_count integer := 0;
+begin
+  -- สินค้าตัวหนึ่งอาจมีค้างหลายงวด (เช่นไม่มีใครเข้าระบบข้ามเดือน) เอางวดล่าสุดที่ถึงกำหนดแล้วเป็นตัวที่ใช้จริง
+  for r in
+    select distinct on (product_id) product_id, cost_price, normal_selling_price, created_by_name
+    from product_cost_schedules
+    where applied_at is null and effective_date <= current_date
+    order by product_id, effective_date desc
+  loop
+    -- upsert เพราะสินค้าที่ยังไม่เคยกรอกต้นทุนจะยังไม่มีแถวใน product_costs
+    insert into product_costs (product_id, cost_price, normal_selling_price, updated_by, updated_at)
+    values (r.product_id, coalesce(r.cost_price, 0), r.normal_selling_price, r.created_by_name, now())
+    on conflict (product_id) do update
+      set cost_price           = coalesce(r.cost_price, product_costs.cost_price),
+          normal_selling_price = coalesce(r.normal_selling_price, product_costs.normal_selling_price),
+          updated_by           = coalesce(r.created_by_name, product_costs.updated_by),
+          updated_at           = now();
+  end loop;
+
+  -- ปิดงวดที่ถึงกำหนดทั้งหมด รวมงวดเก่าที่ถูกงวดใหม่กว่าทับไปแล้ว จะได้ไม่ค้างวนซ้ำ
+  update product_cost_schedules
+  set applied_at = now(), updated_at = now()
+  where applied_at is null and effective_date <= current_date;
+  get diagnostics v_count = row_count;
+
+  return v_count;
+end;
+$$ language plpgsql volatile security definer set search_path = public;
+
+grant execute on function apply_due_cost_schedules() to authenticated;

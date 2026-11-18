@@ -1125,6 +1125,9 @@ export async function fetchActiveOrderQuotationIds() {
 // สร้างออเดอร์ + snapshot รายการสินค้า — fields.order_no ต้องรันมาจาก genOrderNo() แล้วตอนเปิดฟอร์ม, sales_id/sales_name มาจากผู้ใช้ที่ล็อกอินอยู่เสมอ (ตั้งจากฝั่งแอป ไม่ให้แก้เอง)
 // ถ้าใบเสนอราคานี้ถูกใช้เปิดออเดอร์ Active ไปแล้ว unique index ฝั่ง DB จะ reject การ insert — ดักจับแล้วแปลงเป็นข้อความที่เข้าใจง่าย
 export async function addOrderWithItems(fields, items) {
+  // สลับทุนที่ถึงกำหนดก่อน แล้ว trigger ถึงจะเก็บสำเนาที่ถูกต้องลงออเดอร์
+  // ถ้าไม่ทำตรงนี้ ออเดอร์ใบแรกๆ ของเดือนจะติดทุนเก่าไปจนกว่าจะมีคนเปิดหน้าต้นทุน
+  await applyDueCostSchedules()
   const totals = computeDealTotals(items, { type: fields.discount_type, value: fields.discount_value })
   let order
   try {
@@ -1546,6 +1549,43 @@ export async function fetchProductCosts() {
   tiers.forEach(t => { (tiersById[t.product_id] ||= []).push(t) })
   return products.map(p => ({ ...p, cost: byId.get(p.id) || null, tiers: tiersById[p.id] || [] }))
 }
+
+// ===== ตั้งต้นทุนล่วงหน้า =====
+// ออเดอร์เก่าไม่เคยได้รับผลจากการแก้ทุน เพราะเก็บสำเนาไว้ตั้งแต่ตอนเปิด (ดู trg_order_items_cost)
+// ตารางนี้แก้อีกเรื่องหนึ่ง คือกรอกทุนของเดือนหน้าไว้ก่อน แล้วให้สลับเองเมื่อถึงวัน
+// ไม่ต้องรอมานั่งแก้ตอนเที่ยงคืน
+
+// เรียกก่อนอ่านต้นทุนทุกครั้งที่สำคัญ — ตอนเปิดหน้าต้นทุน และตอนสร้างออเดอร์
+// ไม่มี cron ในระบบ ถ้ารอให้คนเปิดหน้าต้นทุนอย่างเดียว ออเดอร์ต้นเดือนอาจใช้ทุนเก่าไปหลายใบ
+export const applyDueCostSchedules = async () => {
+  try { return await supabase.rpc('apply_due_cost_schedules').then(handle) }
+  catch (e) {
+    // ยังไม่ได้รัน schema.sql ตัวใหม่ — ไม่ควรทำให้เปิดหน้าไม่ได้หรือสร้างออเดอร์ไม่ได้
+    if (/apply_due_cost_schedules/.test(e.message || '')) return 0
+    throw e
+  }
+}
+
+export async function fetchCostSchedules() {
+  const res = await supabase.from('product_cost_schedules')
+    .select('*, product:products(id,code,name)')
+    .is('applied_at', null)
+    .order('effective_date', { ascending: true })
+  if (res.error) {
+    if (/product_cost_schedules/.test(res.error.message || '')) return { rows: [], notReady: true }
+    throw res.error
+  }
+  return { rows: res.data || [], notReady: false }
+}
+
+// วันเดิมของสินค้าเดิม = ทับของเดิม (unique product_id+effective_date) จะได้แก้ตัวเลขที่ตั้งไว้ได้
+export const saveCostSchedule = (row) =>
+  supabase.from('product_cost_schedules')
+    .upsert(row, { onConflict: 'product_id,effective_date' })
+    .select().single().then(handle)
+
+export const deleteCostSchedule = (id) =>
+  supabase.from('product_cost_schedules').delete().eq('id', id).then(handle)
 
 export const upsertProductCost = (productId, fields, updatedBy) =>
   supabase.from('product_costs')

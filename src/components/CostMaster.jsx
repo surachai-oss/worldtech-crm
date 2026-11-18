@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  fetchProductCosts, upsertProductCost, updateProductMeta,
+  fetchProductCosts, upsertProductCost, updateProductMeta, applyDueCostSchedules,
   fetchMarginSettings, updateMarginSetting, applyStandardPriceTiers,
   STANDARD_PRICE_TIERS, PRODUCT_COST_STATUS_OPTIONS
 } from '../lib/api'
 import { fmtCurrency } from '../lib/format'
 import { useUi } from './UiContext'
 import { useLanguage } from './LanguageContext'
+import CostScheduleCard from './CostScheduleCard'
 import ImportProductCostsModal from './ImportProductCostsModal'
 import CostHistoryModal from './CostHistoryModal'
 import PriceTierModal from './PriceTierModal'
@@ -361,6 +362,8 @@ export default function CostMaster({ currentUserName }) {
   const load = async () => {
     setLoading(true)
     try {
+      // สลับทุนที่ถึงกำหนดก่อนอ่าน ไม่งั้นหน้านี้จะโชว์ทุนเก่าทั้งที่เลยวันที่ตั้งไว้แล้ว
+      await applyDueCostSchedules()
       const [products, ms] = await Promise.all([fetchProductCosts(), fetchMarginSettings()])
       setRows(products)
       setSettings(ms)
@@ -455,6 +458,7 @@ export default function CostMaster({ currentUserName }) {
       </div>
 
       {settings.length > 0 && <MarginSettingsCard rows={settings} onSave={onSaveSetting} />}
+      <CostScheduleCard products={rows} currentUserName={currentUserName} onApplied={load} />
 
       {modal && <CostModal product={modal} onClose={() => setModal(null)} onSave={onSave} />}
       {showImport && (
