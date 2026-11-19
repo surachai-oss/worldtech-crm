@@ -10,7 +10,10 @@ import { useLanguage } from './LanguageContext'
 const num = (v) => (v === '' || v === null || v === undefined ? null : Number(v))
 const blankRow = () => ({ min_qty: '', max_discount_percent: '', minimum_margin_percent: '', target_margin_percent: '', note: '' })
 
-export default function PriceTierModal({ product, currentUserName, onClose, onChanged }) {
+// readOnly: คนที่ไม่ใช่บัญชี/แอดมินเปิดดูได้ แต่แก้ไม่ได้ และอ่านขั้นบันไดจากที่หน้าแม่โหลดมาแล้ว
+// (ยิง fetchPriceTiers เองไม่ได้ เพราะ product_price_tiers ปิดไว้ที่ RLS)
+// showMargins: คอลัมน์ Margin ย้อนกลับเป็นต้นทุนได้ จึงขึ้นกับสิทธิ์ที่แอดมินตั้งไว้
+export default function PriceTierModal({ product, currentUserName, onClose, onChanged, readOnly = false, showMargins = true }) {
   const { toast, confirm } = useUi()
   const { t } = useLanguage()
   const [rows, setRows] = useState([])
@@ -22,6 +25,7 @@ export default function PriceTierModal({ product, currentUserName, onClose, onCh
   const special = product.cost?.special_discount_percent ?? STANDARD_SPECIAL_DISCOUNT
 
   const load = async () => {
+    if (readOnly) { setRows(product.tiers || []); setLoading(false); return }
     setLoading(true)
     try { setRows(await fetchPriceTiers(product.id)) }
     catch (e) { toast('โหลดขั้นบันไดไม่สำเร็จ: ' + e.message, 'error') }
@@ -103,9 +107,11 @@ export default function PriceTierModal({ product, currentUserName, onClose, onCh
             </div>
           </div>
 
-          <button className="btn btn-outline btn-sm" style={{ marginBottom: 12 }} disabled={saving} onClick={applyStandard}>
-            {t('ใส่เกณฑ์มาตรฐาน')} ({STANDARD_PRICE_TIERS.map(x => `${x.max_discount_percent}%`).join(' / ')})
-          </button>
+          {!readOnly && (
+            <button className="btn btn-outline btn-sm" style={{ marginBottom: 12 }} disabled={saving} onClick={applyStandard}>
+              {t('ใส่เกณฑ์มาตรฐาน')} ({STANDARD_PRICE_TIERS.map(x => `${x.max_discount_percent}%`).join(' / ')})
+            </button>
+          )}
 
           <div className="table-wrap">
             <table>
@@ -114,43 +120,58 @@ export default function PriceTierModal({ product, currentUserName, onClose, onCh
                   <th style={{ width: 110 }}>{t('จำนวนตั้งแต่')}</th>
                   <th style={{ width: 110 }}>{t('ลดได้ไม่เกิน (%)')}</th>
                   <th style={{ width: 120 }}>{t('= ราคา/ชิ้น')}</th>
-                  <th style={{ width: 110 }}>{t('Margin ขั้นต่ำ (%)')}</th>
-                  <th style={{ width: 110 }}>{t('Margin เป้าหมาย (%)')}</th>
+                  {showMargins && <th style={{ width: 110 }}>{t('Margin ขั้นต่ำ (%)')}</th>}
+                  {showMargins && <th style={{ width: 110 }}>{t('Margin เป้าหมาย (%)')}</th>}
                   <th>{t('หมายเหตุ')}</th>
-                  <th style={{ width: 110 }}></th>
+                  {!readOnly && <th style={{ width: 110 }}></th>}
                 </tr>
               </thead>
               <tbody>
                 {rows.map((r, i) => {
                   const p = priceFromDiscount(r.max_discount_percent)
                   return (
-                    <tr key={r.id}>
-                      <td style={cell}><input className="form-control" style={inputSm} type="number" min="1" value={r.min_qty} onChange={setRow(i, 'min_qty')} /></td>
-                      <td style={cell}><input className="form-control" style={inputSm} type="number" step="0.01" value={r.max_discount_percent ?? ''} onChange={setRow(i, 'max_discount_percent')} /></td>
-                      <td style={{ ...cell, fontWeight: 600, color: 'var(--navy)' }}>{p !== null ? fmtCurrency(p) : '-'}</td>
-                      <td style={cell}><input className="form-control" style={inputSm} type="number" step="0.01" value={r.minimum_margin_percent ?? ''} onChange={setRow(i, 'minimum_margin_percent')} /></td>
-                      <td style={cell}><input className="form-control" style={inputSm} type="number" step="0.01" value={r.target_margin_percent ?? ''} onChange={setRow(i, 'target_margin_percent')} /></td>
-                      <td style={cell}><input className="form-control" style={inputSm} value={r.note ?? ''} onChange={setRow(i, 'note')} /></td>
-                      <td className="td-actions" style={cell}>
-                        <button className="btn btn-primary btn-xs" disabled={saving} onClick={() => save(r)}>{t('บันทึก')}</button>
-                        <button className="btn btn-danger btn-xs" onClick={() => remove(r)}>{t('ลบ')}</button>
-                      </td>
+                    <tr key={r.id ?? r.min_qty}>
+                      {readOnly ? (
+                        <>
+                          <td style={cell}>{r.min_qty}+</td>
+                          <td style={cell}>{r.max_discount_percent ?? '-'}%</td>
+                          <td style={{ ...cell, fontWeight: 600, color: 'var(--navy)' }}>{p !== null ? fmtCurrency(p) : '-'}</td>
+                          {showMargins && <td style={cell}>{r.minimum_margin_percent ?? '-'}</td>}
+                          {showMargins && <td style={cell}>{r.target_margin_percent ?? '-'}</td>}
+                          <td style={cell}>{r.note ?? ''}</td>
+                        </>
+                      ) : (
+                        <>
+                          <td style={cell}><input className="form-control" style={inputSm} type="number" min="1" value={r.min_qty} onChange={setRow(i, 'min_qty')} /></td>
+                          <td style={cell}><input className="form-control" style={inputSm} type="number" step="0.01" value={r.max_discount_percent ?? ''} onChange={setRow(i, 'max_discount_percent')} /></td>
+                          <td style={{ ...cell, fontWeight: 600, color: 'var(--navy)' }}>{p !== null ? fmtCurrency(p) : '-'}</td>
+                          {showMargins && <td style={cell}><input className="form-control" style={inputSm} type="number" step="0.01" value={r.minimum_margin_percent ?? ''} onChange={setRow(i, 'minimum_margin_percent')} /></td>}
+                          {showMargins && <td style={cell}><input className="form-control" style={inputSm} type="number" step="0.01" value={r.target_margin_percent ?? ''} onChange={setRow(i, 'target_margin_percent')} /></td>}
+                          <td style={cell}><input className="form-control" style={inputSm} value={r.note ?? ''} onChange={setRow(i, 'note')} /></td>
+                          <td className="td-actions" style={cell}>
+                            <button className="btn btn-primary btn-xs" disabled={saving} onClick={() => save(r)}>{t('บันทึก')}</button>
+                            <button className="btn btn-danger btn-xs" onClick={() => remove(r)}>{t('ลบ')}</button>
+                          </td>
+                        </>
+                      )}
                     </tr>
                   )
                 })}
+                {!readOnly && (
                 <tr style={{ background: 'var(--gray-bg)' }}>
                   <td style={cell}><input className="form-control" style={inputSm} type="number" min="1" placeholder="1" value={draft.min_qty} onChange={setDraftField('min_qty')} /></td>
                   <td style={cell}><input className="form-control" style={inputSm} type="number" step="0.01" placeholder="13" value={draft.max_discount_percent} onChange={setDraftField('max_discount_percent')} /></td>
                   <td style={{ ...cell, fontWeight: 600, color: 'var(--navy)' }}>
                     {priceFromDiscount(draft.max_discount_percent) !== null ? fmtCurrency(priceFromDiscount(draft.max_discount_percent)) : '-'}
                   </td>
-                  <td style={cell}><input className="form-control" style={inputSm} type="number" step="0.01" placeholder={t('ตามสินค้า')} value={draft.minimum_margin_percent} onChange={setDraftField('minimum_margin_percent')} /></td>
-                  <td style={cell}><input className="form-control" style={inputSm} type="number" step="0.01" placeholder={t('ตามสินค้า')} value={draft.target_margin_percent} onChange={setDraftField('target_margin_percent')} /></td>
+                  {showMargins && <td style={cell}><input className="form-control" style={inputSm} type="number" step="0.01" placeholder={t('ตามสินค้า')} value={draft.minimum_margin_percent} onChange={setDraftField('minimum_margin_percent')} /></td>}
+                  {showMargins && <td style={cell}><input className="form-control" style={inputSm} type="number" step="0.01" placeholder={t('ตามสินค้า')} value={draft.target_margin_percent} onChange={setDraftField('target_margin_percent')} /></td>}
                   <td style={cell}><input className="form-control" style={inputSm} value={draft.note} onChange={setDraftField('note')} /></td>
                   <td className="td-actions" style={cell}>
                     <button className="btn btn-secondary btn-xs" disabled={saving} onClick={() => save(draft)}>{t('เพิ่มขั้น')}</button>
                   </td>
                 </tr>
+                )}
               </tbody>
             </table>
           </div>

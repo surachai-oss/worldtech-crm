@@ -36,7 +36,8 @@ const TITLES = {
   deals: 'ดีลการขาย', tasks: 'งานติดตาม', quotations: 'ใบเสนอราคา', orders: 'ออเดอร์',
   users: 'ผู้ใช้งาน', products: 'สินค้า', leads: 'ผู้ติดต่อ',
   'finance-review': 'ตรวจสอบยอดโอน', 'accounting-documents': 'เอกสารบัญชี',
-  catalogs: 'แคตตาล็อกออนไลน์', 'catalog-builder': 'แคตตาล็อกออนไลน์'
+  catalogs: 'แคตตาล็อกออนไลน์', 'catalog-builder': 'แคตตาล็อกออนไลน์',
+  cost: 'ต้นทุนสินค้า', 'cost-master': 'โครงสร้างราคา'
 }
 
 function AppInner({ session }) {
@@ -54,10 +55,41 @@ function AppInner({ session }) {
   const [modal, setModal] = useState(null) // { type, payload }
   const [searchQ, setSearchQ] = useState('')
   const [showResults, setShowResults] = useState(false)
+  const [perms, setPerms] = useState(null)   // null = ยังไม่โหลด ใช้แยกจาก "โหลดแล้วไม่มีสิทธิ์"
 
   const isAdmin = profile?.role === 'admin'
   const isFinance = profile?.role === 'finance'
   const perm = { userId: session.user.id, isAdmin, isFinance }
+
+  // สิทธิ์การมองเห็นตามตำแหน่ง — ใช้ซ่อนเมนู/คอลัมน์เท่านั้น ตัวที่กันข้อมูลจริงคือ RLS กับ view ฝั่งฐานข้อมูล
+  // แอดมินได้ทุกอย่างเสมอ ไม่ต้องรอผลโหลด จะได้ไม่มีจังหวะที่เมนูหายไปชั่วขณะ
+  const can = (key) => {
+    if (isAdmin) return true
+    if (!perms) return false
+    return !!perms[key]
+  }
+
+  useEffect(() => {
+    if (!profile?.role) return
+    let cancelled = false
+    api.fetchRolePermissions()
+      .then(({ rows, notReady }) => {
+        if (cancelled) return
+        // ยังไม่ได้รัน schema.sql ตัวใหม่ — กลับไปใช้กติกาเดิม (บัญชี/แอดมินเห็นหน้าการเงิน)
+        if (notReady) { setPerms({ __legacy: true, 'page:price-check': !isFinance, ...(isFinance ? {
+          'page:cost': true, 'page:price-structure': true,
+          'page:finance-review': true, 'page:accounting-documents': true,
+          'field:floor_price': true, 'field:margin_targets': true, 'field:buffer': true,
+        } : {}) }); return }
+        const mine = {}
+        rows.filter(r => r.role === profile.role).forEach(r => { mine[r.key] = r.allowed })
+        // เช็คราคาเป็นเครื่องมือของเซลล์มาแต่เดิม ถ้ายังไม่มีแถวในตารางก็ให้เหมือนเดิมไปก่อน
+        if (mine['page:price-check'] === undefined) mine['page:price-check'] = !isFinance
+        setPerms(mine)
+      })
+      .catch(() => { if (!cancelled) setPerms({}) })
+    return () => { cancelled = true }
+  }, [profile?.role, isAdmin, isFinance])
 
   const reload = async () => {
     try {
@@ -378,7 +410,8 @@ function AppInner({ session }) {
   return (
     <div id="app">
       {showGuide && <UserGuideModal onClose={() => setShowGuide(false)} />}
-      <Sidebar activeView={view} onNav={nav} user={currentUser} isAdmin={isAdmin} isFinance={isFinance} onLogout={() => supabase.auth.signOut()} />
+      <Sidebar activeView={view} onNav={nav} user={currentUser} isAdmin={isAdmin} isFinance={isFinance}
+        can={can} onLogout={() => supabase.auth.signOut()} />
       <div className="main-content">
         <div className="topbar">
           <div className="topbar-title">{t(TITLES[view])}</div>
@@ -453,8 +486,12 @@ function AppInner({ session }) {
             <CatalogBuilder catalogId={currentCatalogId} perm={perm} currentUser={currentUser} onBack={() => nav('catalogs')} />
           )}
           {view === 'price-check' && !isFinance && <PriceCheck perm={perm} />}
-          {view === 'cost' && (isFinance || isAdmin) && <CostPage currentUserName={currentUser.name} />}
-          {view === 'cost-master' && (isFinance || isAdmin) && <CostMaster currentUserName={currentUser.name} onGoToCost={() => nav('cost')} />}
+          {view === 'cost' && can('page:cost') && <CostPage currentUserName={currentUser.name} />}
+          {view === 'cost-master' && can('page:price-structure') && (
+            <CostMaster currentUserName={currentUser.name} can={can}
+              canEdit={isFinance || isAdmin}
+              onGoToCost={can('page:cost') ? () => nav('cost') : null} />
+          )}
           {view === 'finance-review' && (isFinance || isAdmin) && (
             <FinanceReview reloadKey={reloadKey} currentUserName={currentUser.name} perm={perm} onApprove={actions.approvePayment} onNeedInfo={actions.needInfoPayment} onMismatch={actions.mismatchPayment} onReject={actions.rejectPayment} onDelete={actions.deletePaymentRequestRow} />
           )}

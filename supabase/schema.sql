@@ -3422,3 +3422,103 @@ grant execute on function apply_due_cost_schedules() to authenticated;
 
 -- เลิกใช้แล้ว — รวมเข้า set_product_cost ที่ตัดสินจากวันที่เริ่มมีผลแทน
 drop function if exists apply_cost_backfill(uuid, date, date, numeric, text);
+
+-- ======================================================================
+-- สิทธิ์การมองเห็นตามตำแหน่ง — ตั้งได้จากหน้าผู้ใช้งาน
+-- ======================================================================
+-- แอดมินเลือกได้ว่าตำแหน่งไหนเข้าหน้าไหนได้ และเห็นกลุ่มข้อมูลอ่อนไหวกลุ่มไหนบ้าง
+--
+-- ข้อควรระวังที่เป็นเหตุผลของการมีตารางนี้:
+-- Margin กับ Floor Price คำนวณกลับเป็นต้นทุนได้ เพราะ
+--   Margin เป้าหมาย = (1 − Buffer − (ต้นทุน + ค่าขนส่ง) ÷ ราคาขายปกติ) × 100
+-- เซลล์เห็นราคาขายปกติอยู่แล้ว ถ้าให้เห็น Margin หรือ Buffer ด้วยก็ย้ายข้างสมการได้ทันที
+-- ค่าตั้งต้นจึงปิดสามกลุ่มนี้ไว้สำหรับเซลล์ เปิดได้ถ้าทีมยอมรับ แต่ต้องเป็นการตั้งใจเปิด
+
+create table if not exists role_permissions (
+  role       text not null,        -- admin / finance / sale
+  key        text not null,        -- 'page:*' หรือ 'field:*'
+  allowed    boolean not null default false,
+  updated_by text,
+  updated_at timestamptz default now(),
+  primary key (role, key)
+);
+
+alter table role_permissions enable row level security;
+drop policy if exists "role_permissions read"  on role_permissions;
+drop policy if exists "role_permissions write" on role_permissions;
+-- ทุกคนอ่านได้เฉพาะแถวของตำแหน่งตัวเอง (แอปต้องใช้สร้างเมนู) แอดมินอ่านได้ทั้งหมดเพื่อตั้งค่า
+create policy "role_permissions read" on role_permissions for select
+  using (is_admin() or role = (select p.role from profiles p where p.id = auth.uid()));
+create policy "role_permissions write" on role_permissions for all
+  using (is_admin()) with check (is_admin());
+
+-- ค่าตั้งต้น — on conflict do nothing เพื่อไม่ไปล้างค่าที่แอดมินปรับไว้แล้วตอนรันซ้ำ
+insert into role_permissions (role, key, allowed) values
+  ('finance', 'page:cost',                 true),
+  ('finance', 'page:price-structure',      true),
+  ('finance', 'page:finance-review',       true),
+  ('finance', 'page:accounting-documents', true),
+  ('finance', 'field:floor_price',         true),
+  ('finance', 'field:margin_targets',      true),
+  ('finance', 'field:buffer',              true),
+  ('sale',    'page:price-check',          true),
+  ('sale',    'page:price-structure',      true),
+  ('sale',    'page:cost',                 false),
+  ('sale',    'page:finance-review',       false),
+  ('sale',    'page:accounting-documents', false),
+  ('sale',    'field:floor_price',         false),
+  ('sale',    'field:margin_targets',      false),
+  ('sale',    'field:buffer',              false)
+on conflict (role, key) do nothing;
+
+create or replace function role_can(p_key text) returns boolean as $$
+  select case
+    when is_admin() then true
+    else coalesce((
+      select rp.allowed
+      from role_permissions rp
+      join profiles pr on pr.id = auth.uid()
+      where rp.role = pr.role and rp.key = p_key
+    ), false)
+  end
+$$ language sql stable security definer set search_path = public;
+
+grant execute on function role_can(text) to authenticated;
+
+-- ----------------------------------------------------------------------
+-- มุมมองโครงสร้างราคาสำหรับคนที่ไม่ใช่บัญชี/แอดมิน
+-- ----------------------------------------------------------------------
+-- ตั้งใจให้ view นี้ทำงานด้วยสิทธิ์เจ้าของ (ไม่ใส่ security_invoker) เพื่อข้าม RLS ของ product_costs
+-- ซึ่งตรงข้ามกับ product_cost_auto ที่ต้องใส่ security_invoker = true
+--
+-- ที่ทำได้เพราะ view นี้ "ไม่มีคอลัมน์ cost_price อยู่ในนิยามเลย" ต่อให้ยิง API ตรงก็ไม่มีอะไรให้อ่าน
+-- และมี where role_can(...) เป็นประตูอีกชั้น ถ้าตำแหน่งนั้นไม่ได้รับสิทธิ์จะได้ศูนย์แถว
+--
+-- ห้ามเพิ่ม cost_price, default_shipping_cost หรือ special_discount_percent เข้ามาในนี้
+-- ทั้งสามตัวเป็นส่วนประกอบของสมการต้นทุน เพิ่มเมื่อไหร่คือเปิดช่องให้คำนวณย้อนกลับทันที
+drop view if exists price_structure_public;
+create view price_structure_public as
+select
+  p.id, p.code, p.name, p.category, p.brand,
+  c.normal_selling_price,
+  coalesce(c.status, 'Active') as status,
+  c.finance_remark,
+  case when role_can('field:floor_price')    then c.floor_price              end as floor_price,
+  case when role_can('field:margin_targets') then c.target_margin_percent    end as target_margin_percent,
+  case when role_can('field:margin_targets') then c.minimum_margin_percent   end as minimum_margin_percent,
+  case when role_can('field:buffer')         then c.shipping_buffer_percent  end as shipping_buffer_percent,
+  case when role_can('field:buffer')         then c.provision_buffer_percent end as provision_buffer_percent
+from products p
+left join product_costs c on c.product_id = p.id
+where role_can('page:price-structure');
+
+grant select on price_structure_public to authenticated;
+
+-- ขั้นบันไดส่วนลดเป็นนโยบายส่วนลด ไม่ใช่ตัวเลขต้นทุน และเซลล์เห็นขั้นที่ใช้อยู่ในหน้าเช็คราคาอยู่แล้ว
+drop view if exists price_tiers_public;
+create view price_tiers_public as
+select t.product_id, t.min_qty, t.max_discount_percent
+from product_price_tiers t
+where role_can('page:price-structure');
+
+grant select on price_tiers_public to authenticated;

@@ -2077,3 +2077,51 @@ export async function uploadDocumentLogo(file) {
   if (error) throw error
   return supabase.storage.from(CATALOG_IMAGES_BUCKET).getPublicUrl(path).data.publicUrl
 }
+
+// ===== สิทธิ์การมองเห็นตามตำแหน่ง =====
+// ฝั่งหน้าเว็บใช้ซ่อนเมนู/คอลัมน์เพื่อไม่ให้คนเห็นของที่กดไม่ได้
+// แต่ตัวที่กันข้อมูลจริงคือ RLS กับ view price_structure_public ฝั่งฐานข้อมูล
+// อย่าคิดว่าซ่อนในหน้าเว็บแล้วปลอดภัย คนยิง API ตรงได้เสมอ
+
+export { PERMISSION_GROUPS, PERMISSION_ROLES } from './permMeta'
+
+export const fetchRolePermissions = async () => {
+  const res = await supabase.from('role_permissions').select('*')
+  if (res.error) {
+    // ยังไม่ได้รัน schema.sql ตัวใหม่ — ให้แอปทำงานต่อด้วยสิทธิ์เดิมแทนที่จะพัง
+    if (/role_permissions/.test(res.error.message || '')) return { rows: [], notReady: true }
+    throw res.error
+  }
+  return { rows: res.data || [], notReady: false }
+}
+
+export const setRolePermission = (role, key, allowed, updatedBy) =>
+  supabase.from('role_permissions')
+    .upsert({ role, key, allowed, updated_by: updatedBy || null, updated_at: new Date().toISOString() },
+            { onConflict: 'role,key' })
+    .select().single().then(handle)
+
+// โครงสร้างราคาแบบดูอย่างเดียว — อ่านจาก view ที่ไม่มีคอลัมน์ต้นทุนอยู่ในนิยาม
+// คนที่เป็นบัญชี/แอดมินไม่ต้องใช้ทางนี้ ใช้ fetchProductCosts เหมือนเดิมเพราะต้องแก้ไขด้วย
+export async function fetchPriceStructurePublic() {
+  const [products, tiers] = await Promise.all([
+    supabase.from('price_structure_public').select('*').order('code', { ascending: true }).then(handle),
+    supabase.from('price_tiers_public').select('*').order('min_qty', { ascending: true }).then(handle),
+  ])
+  const tiersById = {}
+  tiers.forEach(t => { (tiersById[t.product_id] ||= []).push(t) })
+  return products.map(p => ({
+    id: p.id, code: p.code, name: p.name, category: p.category, brand: p.brand,
+    tiers: tiersById[p.id] || [],
+    cost: {
+      normal_selling_price: p.normal_selling_price,
+      floor_price: p.floor_price,
+      target_margin_percent: p.target_margin_percent,
+      minimum_margin_percent: p.minimum_margin_percent,
+      shipping_buffer_percent: p.shipping_buffer_percent,
+      provision_buffer_percent: p.provision_buffer_percent,
+      status: p.status,
+      finance_remark: p.finance_remark,
+    },
+  }))
+}

@@ -14,22 +14,26 @@ const ADMIN_SECTION = { section: 'ผู้ดูแลระบบ', items: [
   { id: 'users', label: 'ผู้ใช้งาน' },
 ] }
 
-export default function Sidebar({ activeView, onNav, user, isAdmin, isFinance, onLogout }) {
+export default function Sidebar({ activeView, onNav, user, isAdmin, isFinance, can = () => false, onLogout }) {
   const { lang, setLang, t } = useLanguage()
   const name = user?.name || (lang === 'en' ? 'User' : 'ผู้ใช้งาน')
   // เมนู "ตรวจสอบยอดโอน"/"เอกสารบัญชี" ให้เห็นเฉพาะฝ่ายบัญชี/แอดมิน — เซลล์ทำ/ติดตามคำขอตรวจยอดที่หน้า "ออเดอร์" แทนแล้ว จึงไม่มีเมนูนี้ให้เห็นเลยถ้าไม่ใช่บัญชี/แอดมิน
   // สองหน้านี้บัญชี/แอดมินเท่านั้น (เซลล์เห็นแต่ผลลัพธ์การคำนวณ ไม่เห็นตัวเลขต้นทุน)
-  const financeItems = (isFinance || isAdmin) ? [
-    { id: 'finance-review', label: 'ตรวจสอบยอดโอน' },
-    { id: 'accounting-documents', label: 'เอกสารบัญชี' },
-    // ต้นทุนแยกจากโครงสร้างราคา เพราะต้นทุนมีวันที่เริ่มมีผลซึ่งย้อนไปแก้ออเดอร์เก่าได้
-    { id: 'cost', label: 'ต้นทุนสินค้า' },
-    { id: 'cost-master', label: 'โครงสร้างราคา' },
-  ] : []
-  const financeSection = financeItems.length ? { section: 'การเงิน', items: financeItems } : null
+  // เมนูสี่อันนี้ขึ้นกับสิทธิ์ที่แอดมินตั้งไว้ในหน้าผู้ใช้งาน ไม่ได้ผูกกับตำแหน่งตายตัวอีกแล้ว
+  // ต้นทุนแยกจากโครงสร้างราคา เพราะต้นทุนมีวันที่เริ่มมีผลซึ่งย้อนไปแก้ออเดอร์เก่าได้
+  const financeItems = [
+    can('page:finance-review') && { id: 'finance-review', label: 'ตรวจสอบยอดโอน' },
+    can('page:accounting-documents') && { id: 'accounting-documents', label: 'เอกสารบัญชี' },
+    can('page:cost') && { id: 'cost', label: 'ต้นทุนสินค้า' },
+    can('page:price-structure') && { id: 'cost-master', label: 'โครงสร้างราคา' },
+  ].filter(Boolean)
+  const financeSection = financeItems.length
+    ? { section: (isFinance || isAdmin) ? 'การเงิน' : 'ราคาและต้นทุน', items: financeItems }
+    : null
 
   // ฝ่ายบัญชี (finance ที่ไม่ใช่ admin) ทำงานแค่ตรวจสอบยอดโอน/ออกเอกสารบัญชี + ดูข้อมูลบริษัทลูกค้าเพื่อเทียบข้อมูลกับเซลล์
   // ไม่ได้ทำแดชบอร์ด/ผู้ติดต่อ/การขาย/ติดตาม จึงเอาออกจากเมนูไปเลยกันสับสน ("บริษัทลูกค้า" ยังเห็นแต่ดูอย่างเดียว แก้ไข/ลบไม่ได้ — บังคับที่ permissions.js/RLS)
+  const salesSection = { ...NAV[2], items: NAV[2].items.filter(i => i.id !== 'price-check' || can('page:price-check')) }
   const sections = (isFinance && !isAdmin)
     ? [
         { section: 'ข้อมูลลูกค้า', items: [{ id: 'companies', label: 'บริษัทลูกค้า' }] },
@@ -37,7 +41,7 @@ export default function Sidebar({ activeView, onNav, user, isAdmin, isFinance, o
         ...(financeSection ? [financeSection] : []),
         NAV[3], // ข้อมูลสินค้า
       ]
-    : [...NAV.slice(0, 3), ...(financeSection ? [financeSection] : []), ...NAV.slice(3), ...(isAdmin ? [ADMIN_SECTION] : [])]
+    : [NAV[0], NAV[1], salesSection, ...(financeSection ? [financeSection] : []), ...NAV.slice(3), ...(isAdmin ? [ADMIN_SECTION] : [])]
   return (
     <aside className="sidebar">
       <div className="sidebar-logo">

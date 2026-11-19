@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react'
-import { CONSTANTS, listProfiles, updateProfileRole, adminCreateUser, adminUpdateUserProfile, adminResetUserPassword, adminDeleteUser } from '../lib/api'
+import {
+  CONSTANTS, listProfiles, updateProfileRole, adminCreateUser, adminUpdateUserProfile,
+  adminResetUserPassword, adminDeleteUser,
+  PERMISSION_GROUPS, PERMISSION_ROLES, fetchRolePermissions, setRolePermission,
+} from '../lib/api'
 import { fmtDate } from '../lib/format'
 import { useUi } from './UiContext'
 import { useLanguage } from './LanguageContext'
@@ -144,6 +148,114 @@ function NewPasswordModal({ password, onClose }) {
   )
 }
 
+
+// ===== ตารางสิทธิ์ตามตำแหน่ง =====
+// แอดมินติ๊กเองว่าตำแหน่งไหนเข้าหน้าไหนได้ และเห็นกลุ่มข้อมูลอ่อนไหวกลุ่มไหน
+//
+// ของที่ติ๊กตรงนี้คุมแค่ "การมองเห็น" ไม่ใช่สิทธิ์แก้ไข — โครงสร้างราคายังแก้ได้เฉพาะบัญชี/แอดมินเสมอ
+// และตัวที่กันข้อมูลจริงคือ RLS กับ view price_structure_public ฝั่งฐานข้อมูล ไม่ใช่การซ่อนในหน้านี้
+function RolePermissionsCard({ currentUserName }) {
+  const { toast, confirm } = useUi()
+  const { t } = useLanguage()
+  const [map, setMap] = useState({})          // 'role|key' -> boolean
+  const [notReady, setNotReady] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [savingKey, setSavingKey] = useState('')
+
+  const load = async () => {
+    setLoading(true)
+    try {
+      const { rows, notReady: nr } = await fetchRolePermissions()
+      setNotReady(nr)
+      const m = {}
+      rows.forEach(r => { m[`${r.role}|${r.key}`] = r.allowed })
+      setMap(m)
+    } catch (e) { toast(t('โหลดสิทธิ์ไม่สำเร็จ') + ': ' + e.message, 'error') }
+    finally { setLoading(false) }
+  }
+  useEffect(() => { load() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toggle = async (role, item, next) => {
+    // การเปิดกลุ่มอ่อนไหวให้เซลล์คือการยอมให้คำนวณต้นทุนย้อนกลับได้ ต้องเป็นการตั้งใจ ไม่ใช่เผลอติ๊ก
+    if (next && item.warn && role !== 'finance') {
+      const ok = await confirm(`${t('เปิด')} "${t(item.label)}" ${t('ให้')} ${t(ROLE_LABEL[role] || role)}?\n\n${t(item.warn)}`)
+      if (!ok) return
+    }
+    const k = `${role}|${item.key}`
+    setSavingKey(k)
+    const prev = map[k]
+    setMap(m => ({ ...m, [k]: next }))        // ติ๊กให้เห็นผลทันที ถ้าพังค่อยถอยกลับ
+    try { await setRolePermission(role, item.key, next, currentUserName) }
+    catch (e) {
+      setMap(m => ({ ...m, [k]: prev }))
+      toast(t('บันทึกสิทธิ์ไม่สำเร็จ') + ': ' + e.message, 'error')
+    } finally { setSavingKey('') }
+  }
+
+  if (notReady) return null   // ยังไม่ได้รัน schema.sql ตัวใหม่ — ซ่อนไว้ดีกว่าโชว์ตารางที่ติ๊กแล้วพัง
+
+  return (
+    <div className="card" style={{ marginBottom: 14 }}>
+      <div className="card-header">
+        <div>
+          <div className="card-title">{t('สิทธิ์การมองเห็นตามตำแหน่ง')}</div>
+          <div style={{ fontSize: 12, color: 'var(--text-light)', marginTop: 2 }}>
+            {t('ผู้ดูแลระบบเห็นทุกอย่างเสมอ ไม่ต้องตั้ง — ตารางนี้คุมการมองเห็นอย่างเดียว ไม่ใช่สิทธิ์แก้ไข')}
+          </div>
+        </div>
+      </div>
+      <div className="card-body">
+        {loading ? <div>{t('กำลังโหลด...')}</div> : PERMISSION_GROUPS.map(g => (
+          <div key={g.group} style={{ marginBottom: 16 }}>
+            <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--navy)', marginBottom: 2 }}>{t(g.group)}</div>
+            {g.intro && (
+              <div style={{ fontSize: 12, color: '#c05621', background: '#fffaf0', padding: '7px 10px',
+                borderRadius: 6, margin: '6px 0 8px', lineHeight: 1.7 }}>{t(g.intro)}</div>
+            )}
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th className="col-left">{t('ข้อมูล')}</th>
+                    {PERMISSION_ROLES.map(r => <th key={r} style={{ width: 130 }}>{t(ROLE_LABEL[r] || r)}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {g.keys.map(item => (
+                    <tr key={item.key}>
+                      <td className="col-left">
+                        <div style={{ fontWeight: 600 }}>{t(item.label)}</div>
+                        {(item.warn || item.note) && (
+                          <div style={{ fontSize: 11, color: item.warn ? '#c05621' : 'var(--text-light)', marginTop: 2 }}>
+                            {item.warn ? '⚠ ' : ''}{t(item.warn || item.note)}
+                          </div>
+                        )}
+                      </td>
+                      {PERMISSION_ROLES.map(role => {
+                        const k = `${role}|${item.key}`
+                        return (
+                          <td key={role}>
+                            <input type="checkbox" style={{ width: 16, height: 16, cursor: 'pointer' }}
+                              checked={!!map[k]} disabled={savingKey === k}
+                              onChange={e => toggle(role, item, e.target.checked)} />
+                          </td>
+                        )
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ))}
+        <div style={{ fontSize: 11, color: 'var(--text-light)' }}>
+          {t('คนที่กำลังเข้าระบบอยู่ต้องรีเฟรชหน้าเว็บก่อน ถึงจะเห็นสิทธิ์ที่เพิ่งเปลี่ยน')}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function Users({ currentUserId, accessToken }) {
   const { toast, confirm } = useUi()
   const { t } = useLanguage()
@@ -213,6 +325,8 @@ export default function Users({ currentUserId, accessToken }) {
       {showAdd && <AddUserModal onClose={() => setShowAdd(false)} onCreated={onCreateUser} />}
       {editingUser && <EditUserModal user={editingUser} onClose={() => setEditingUser(null)} onSaved={onSaveEdit} />}
       {newPassword && <NewPasswordModal password={newPassword} onClose={() => setNewPassword(null)} />}
+
+      <RolePermissionsCard currentUserName={rows.find(u => u.id === currentUserId)?.full_name || ''} />
       <div className="card">
         <div className="table-wrap">
           {rows.length ? (

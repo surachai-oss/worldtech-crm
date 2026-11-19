@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  fetchProductCosts, upsertProductCost, updateProductMeta, applyDueCostSchedules,
+  fetchProductCosts, fetchPriceStructurePublic, upsertProductCost, updateProductMeta, applyDueCostSchedules,
   // ต้นทุนไม่ได้แก้จากหน้านี้แล้ว อยู่ที่หน้า "ต้นทุนสินค้า" ที่เดียว
   fetchMarginSettings, updateMarginSetting, applyStandardPriceTiers,
   STANDARD_PRICE_TIERS, PRODUCT_COST_STATUS_OPTIONS
@@ -335,7 +335,9 @@ function MarginSettingsCard({ rows, onSave }) {
   )
 }
 
-export default function CostMaster({ currentUserName, onGoToCost }) {
+// canEdit: บัญชี/แอดมินเท่านั้น — คนอื่นเปิดดูได้แต่แก้ไม่ได้ และอ่านผ่าน view ที่ไม่มีคอลัมน์ต้นทุนอยู่ในนิยาม
+// can(key): กลุ่มข้อมูลอ่อนไหวที่แอดมินเปิด/ปิดได้ในหน้าผู้ใช้งาน (Floor Price / Margin / Buffer)
+export default function CostMaster({ currentUserName, onGoToCost, canEdit = true, can = () => true }) {
   const { toast, confirm } = useUi()
   const { t, lang } = useLanguage()
   const [rows, setRows] = useState([])
@@ -352,6 +354,12 @@ export default function CostMaster({ currentUserName, onGoToCost }) {
   const load = async () => {
     setLoading(true)
     try {
+      if (!canEdit) {
+        // คนที่ไม่ใช่บัญชี/แอดมินอ่าน product_costs ไม่ได้ (RLS) ต้องผ่าน view ที่คัดคอลัมน์มาแล้ว
+        setRows(await fetchPriceStructurePublic())
+        setSettings([])
+        return
+      }
       // สลับทุนที่ถึงกำหนดก่อนอ่าน ไม่งั้นหน้านี้จะโชว์ทุนเก่าทั้งที่เลยวันที่ตั้งไว้แล้ว
       await applyDueCostSchedules()
       const [products, ms] = await Promise.all([fetchProductCosts(), fetchMarginSettings()])
@@ -373,6 +381,11 @@ export default function CostMaster({ currentUserName, onGoToCost }) {
   }, [rows, q])
 
   const missingCount = rows.filter(r => !r.cost || !(Number(r.cost.cost_price) > 0)).length
+
+  // สามคอลัมน์นี้ย้อนกลับเป็นต้นทุนได้ จึงเปิด/ปิดตามสิทธิ์ที่แอดมินตั้งไว้
+  const showFloor = can('field:floor_price')
+  const showMargins = can('field:margin_targets')
+  const showBuffer = can('field:buffer')
 
   const onSave = async (f) => {
     const product = modal
@@ -433,26 +446,34 @@ export default function CostMaster({ currentUserName, onGoToCost }) {
           {t('โครงสร้างราคา')} <span style={{ fontSize: 13, color: 'var(--text-light)', fontWeight: 400 }}>({rows.length} {t('รายการ')})</span>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          {missingCount > 0 && (
+          {canEdit && missingCount > 0 && (
             // ต้นทุนไม่ได้อยู่หน้านี้แล้ว ป้ายจึงต้องพาไปที่ที่แก้ได้จริง ไม่ใช่บอกเฉยๆ แล้วปล่อยให้ไปหาเอง
             <button className="badge badge-orange" style={{ border: 0, cursor: onGoToCost ? 'pointer' : 'default' }}
               title={t('ไปหน้าต้นทุนสินค้าเพื่อกรอก')} onClick={() => onGoToCost?.()}>
               {t('ยังไม่มีต้นทุน')} {missingCount} {t('รายการ')}{onGoToCost ? ' →' : ''}
             </button>
           )}
-          <button className="btn btn-outline btn-sm" onClick={applyStandardToAll} disabled={applyingTiers}>
-            {applyingTiers ? t('กำลังตั้งค่า...') : t('ตั้งขั้นบันไดมาตรฐานให้ทุกสินค้า')}
-          </button>
-          <button className="btn btn-outline btn-sm" onClick={() => setShowImport(true)}>{t('นำเข้าจากไฟล์')}</button>
+          {canEdit && (
+            <>
+              <button className="btn btn-outline btn-sm" onClick={applyStandardToAll} disabled={applyingTiers}>
+                {applyingTiers ? t('กำลังตั้งค่า...') : t('ตั้งขั้นบันไดมาตรฐานให้ทุกสินค้า')}
+              </button>
+              <button className="btn btn-outline btn-sm" onClick={() => setShowImport(true)}>{t('นำเข้าจากไฟล์')}</button>
+            </>
+          )}
         </div>
       </div>
 
       <div style={{ fontSize: 12, color: 'var(--text-light)', marginBottom: 12 }}>
-        {t('ข้อมูลในหน้านี้เห็นได้เฉพาะบัญชีและแอดมิน — เซลล์เห็นแค่ผลลัพธ์การคำนวณในหน้า "เช็คราคา" ไม่เห็นตัวเลขต้นทุน')}
-        <br />{t('ทุกค่าในหน้านี้คำนวณจากต้นทุน แต่ตัวต้นทุนเองอยู่ที่หน้า "ต้นทุนสินค้า" เพราะการแก้ต้นทุนต้องระบุวันที่เริ่มมีผลเสมอ')}
+        {canEdit ? (
+          <>
+            {t('ข้อมูลในหน้านี้เห็นได้เฉพาะบัญชีและแอดมิน — เซลล์เห็นแค่ผลลัพธ์การคำนวณในหน้า "เช็คราคา" ไม่เห็นตัวเลขต้นทุน')}
+            <br />{t('ทุกค่าในหน้านี้คำนวณจากต้นทุน แต่ตัวต้นทุนเองอยู่ที่หน้า "ต้นทุนสินค้า" เพราะการแก้ต้นทุนต้องระบุวันที่เริ่มมีผลเสมอ')}
+          </>
+        ) : t('หน้านี้ดูอย่างเดียว แก้ไขได้เฉพาะฝ่ายบัญชีและแอดมิน — ถ้าเห็นว่าตัวไหนตั้งไว้ไม่ถูก แจ้งบัญชีให้แก้')}
       </div>
 
-      {settings.length > 0 && <MarginSettingsCard rows={settings} onSave={onSaveSetting} />}
+      {canEdit && settings.length > 0 && <MarginSettingsCard rows={settings} onSave={onSaveSetting} />}
 
       {modal && <CostModal product={modal} onClose={() => setModal(null)} onSave={onSave} />}
       {showImport && (
@@ -462,6 +483,7 @@ export default function CostMaster({ currentUserName, onGoToCost }) {
       {historyProduct && <CostHistoryModal product={historyProduct} onClose={() => setHistoryProduct(null)} />}
       {tierProduct && (
         <PriceTierModal product={tierProduct} currentUserName={currentUserName}
+          readOnly={!canEdit} showMargins={showMargins}
           onClose={() => setTierProduct(null)} onChanged={load} />
       )}
 
@@ -478,10 +500,12 @@ export default function CostMaster({ currentUserName, onGoToCost }) {
                 <tr>
                   <th>{t('รหัสสินค้า')}</th><th>{t('ชื่อสินค้า')}</th>
                   <HelpTh id="normal" label={t('ราคาขายปกติ')} onOpen={setHelp} />
-                  <HelpTh id="floor" label="Floor Price" onOpen={setHelp} />
-                  <HelpTh id="margins" label={t('เป้าหมาย/ขั้นต่ำ')} onOpen={setHelp} />
-                  <HelpTh id="buffer" label="Buffer" onOpen={setHelp} />
-                  <th>{t('สถานะ')}</th><th>{t('อัปเดตโดย')}</th><th>{t('การจัดการ')}</th>
+                  {showFloor && <HelpTh id="floor" label="Floor Price" onOpen={setHelp} />}
+                  {showMargins && <HelpTh id="margins" label={t('เป้าหมาย/ขั้นต่ำ')} onOpen={setHelp} />}
+                  {showBuffer && <HelpTh id="buffer" label="Buffer" onOpen={setHelp} />}
+                  <th>{t('สถานะ')}</th>
+                  {canEdit && <th>{t('อัปเดตโดย')}</th>}
+                  <th>{t('การจัดการ')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -495,25 +519,32 @@ export default function CostMaster({ currentUserName, onGoToCost }) {
                         {r.category && <div className="cm-sub">{r.category}{r.brand ? ` · ${r.brand}` : ''}</div>}
                       </td>
                       <td>{c?.normal_selling_price ? fmtCurrency(c.normal_selling_price) : '-'}</td>
-                      <td><AutoVal own={c?.floor_price} auto={c?.auto_floor_price} fmt={fmtCurrency} /></td>
-                      <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-                        <AutoVal own={c?.target_margin_percent} auto={c?.auto_target_margin_percent} fmt={pct} />
-                        {' / '}
-                        <AutoVal own={c?.minimum_margin_percent} auto={c?.auto_minimum_margin_percent} fmt={pct} />
-                      </td>
-                      <td style={{ fontSize: 12 }}>
-                        {c?.shipping_buffer_percent != null || c?.provision_buffer_percent != null
-                          ? `${pct(c?.shipping_buffer_percent)} / ${pct(c?.provision_buffer_percent)}`
-                          : <span style={{ color: 'var(--text-light)' }}>{t('ค่ากลาง')}</span>}
-                      </td>
+                      {showFloor && <td><AutoVal own={c?.floor_price} auto={c?.auto_floor_price} fmt={fmtCurrency} /></td>}
+                      {showMargins && (
+                        <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                          <AutoVal own={c?.target_margin_percent} auto={c?.auto_target_margin_percent} fmt={pct} />
+                          {' / '}
+                          <AutoVal own={c?.minimum_margin_percent} auto={c?.auto_minimum_margin_percent} fmt={pct} />
+                        </td>
+                      )}
+                      {showBuffer && (
+                        <td style={{ fontSize: 12 }}>
+                          {c?.shipping_buffer_percent != null || c?.provision_buffer_percent != null
+                            ? `${pct(c?.shipping_buffer_percent)} / ${pct(c?.provision_buffer_percent)}`
+                            : <span style={{ color: 'var(--text-light)' }}>{t('ค่ากลาง')}</span>}
+                        </td>
+                      )}
                       <td>
                         <span className={`badge ${c?.status === 'Active' || !c ? 'badge-green' : 'badge-gray'}`}>{c?.status || 'Active'}</span>
                       </td>
-                      <td style={{ fontSize: 11, color: 'var(--text-light)' }}>{c?.updated_by || '-'}</td>
+                      {canEdit && <td style={{ fontSize: 11, color: 'var(--text-light)' }}>{c?.updated_by || '-'}</td>}
                       <td className="td-actions cm-actions">
-                        <button className="btn btn-outline btn-xs" onClick={() => setModal(r)}>{t('แก้ไข')}</button>
-                        <button className="btn btn-outline btn-xs" onClick={() => setTierProduct(r)}>{t('ขั้นบันได')}{r.tiers?.length ? ` (${r.tiers.length})` : ''}</button>
-                        <button className="btn btn-outline btn-xs" onClick={() => setHistoryProduct(r)}>Log</button>
+                        {canEdit && <button className="btn btn-outline btn-xs" onClick={() => setModal(r)}>{t('แก้ไข')}</button>}
+                        <button className="btn btn-outline btn-xs" onClick={() => setTierProduct(r)}>
+                          {canEdit ? t('ขั้นบันได') : t('ดูขั้นบันได')}{r.tiers?.length ? ` (${r.tiers.length})` : ''}
+                        </button>
+                        {/* ประวัติมีตัวเลขต้นทุนอยู่ในนั้น (product_cost_history ปิดไว้ที่ RLS) */}
+                        {canEdit && <button className="btn btn-outline btn-xs" onClick={() => setHistoryProduct(r)}>Log</button>}
                       </td>
                     </tr>
                   )
