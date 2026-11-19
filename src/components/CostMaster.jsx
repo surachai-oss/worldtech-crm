@@ -29,15 +29,6 @@ const pct = (n) => (n === null || n === undefined || n === '' ? '-' : `${Number(
 // เจตนา: คนที่เข้ามาใหม่ตั้งค่าเองได้โดยไม่ต้องไปไล่อ่าน SQL และคนเดิมที่ลืมแล้วกลับมาอ่านซ้ำได้
 // ถ้าแก้สูตรใน schema.sql ต้องมาแก้ตรงนี้ด้วย ไม่งั้นคำอธิบายจะพาคนเข้าใจผิด
 const COLUMN_HELP = {
-  cost: {
-    title: 'ต้นทุน/ชิ้น',
-    kind: 'กรอกเอง',
-    body: [
-      ['คืออะไร', 'ราคาทุนต่อชิ้นที่บัญชีกรอกไว้ ใช้เป็นฐานของการคำนวณทุกอย่างในหน้าเช็คราคา'],
-      ['สำคัญยังไง', 'สินค้าที่ยังไม่กรอกต้นทุน หน้าเช็คราคาจะคำนวณไม่ได้เลย และออเดอร์ที่เปิดไปจะไม่มีต้นทุนบันทึกไว้ ทำให้รายงานกำไรสูงกว่าความจริง'],
-      ['เก็บ ณ วันที่เปิดออเดอร์', 'ออเดอร์เก็บสำเนาต้นทุน ณ วันที่เปิดไว้ แก้ต้นทุนวันนี้จึงไม่ย้อนไปเปลี่ยนออเดอร์เก่า'],
-    ],
-  },
   normal: {
     title: 'ราคาขายปกติ',
     kind: 'กรอกเอง — จำเป็น',
@@ -186,7 +177,8 @@ function CostModal({ product, onClose, onSave }) {
 
   // เตือนล่วงหน้าตามข้อควรระวังใน requirement — ไม่บล็อกการบันทึก แค่ให้บัญชีเห็นก่อน
   const warnings = []
-  if (!(Number(c.cost_price) > 0)) warnings.push(t('สินค้านี้ยังไม่มีต้นทุน จะยังคำนวณราคาไม่ได้ — ไปกรอกที่หน้าต้นทุนสินค้าก่อน'))
+  // หน้านี้ไม่โชว์ตัวเลขต้นทุนแล้ว แต่ยังต้องเตือน เพราะทุกช่องในฟอร์มนี้คำนวณไม่ออกถ้าไม่มีต้นทุน
+  if (!(Number(c.cost_price) > 0)) warnings.push(t('สินค้านี้ยังไม่มีต้นทุน ค่าที่ตั้งในหน้านี้จะยังคำนวณไม่ได้ — ไปกรอกที่หน้า "ต้นทุนสินค้า" ก่อน'))
   if (f.floor_price !== '' && Number(f.floor_price) < Number(c.cost_price || 0)) {
     warnings.push(t('Floor Price ต่ำกว่าต้นทุน'))
   }
@@ -205,15 +197,12 @@ function CostModal({ product, onClose, onSave }) {
         <div className="modal-body">
           <div className="form-row">
             <div className="form-group">
-              <label className="form-label">{t('ต้นทุน/ชิ้น')}</label>
-              <input className="form-control" value={c.cost_price != null ? fmtCurrency(c.cost_price) : t('ยังไม่ได้กรอก')} disabled readOnly />
-              <div style={{ fontSize: 11, color: 'var(--text-light)', marginTop: 4 }}>
-                {t('แก้ได้ที่หน้า "ต้นทุนสินค้า" — ที่นั่นต้องระบุวันที่เริ่มมีผล เพราะอาจกระทบออเดอร์ที่เปิดไปแล้ว')}
-              </div>
-            </div>
-            <div className="form-group">
               <label className="form-label">{t('ราคาขายปกติ')}</label>
               <input className="form-control" type="number" step="0.01" min="0" autoFocus value={f.normal_selling_price} onChange={set('normal_selling_price')} />
+            </div>
+            <div className="form-group">
+              <label className="form-label">{t('หมวดหมู่')}</label>
+              <input className="form-control" value={f.category} onChange={set('category')} />
             </div>
           </div>
           <div className="form-row">
@@ -256,12 +245,6 @@ function CostModal({ product, onClose, onSave }) {
               <input className="form-control" type="number" step="0.01" min="0" value={f.default_shipping_cost} onChange={set('default_shipping_cost')} placeholder={t('ว่าง = ใช้ค่ากลาง')} />
               <div style={{ fontSize: 11, color: 'var(--text-light)', marginTop: 4 }}>{t('ใช้เมื่อเซลล์ไม่กรอกค่าขนส่งจริง')}</div>
             </div>
-            <div className="form-group">
-              <label className="form-label">{t('หมวดหมู่')}</label>
-              <input className="form-control" value={f.category} onChange={set('category')} />
-            </div>
-          </div>
-          <div className="form-row">
             <div className="form-group">
               <label className="form-label">{t('แบรนด์')}</label>
               <input className="form-control" value={f.brand} onChange={set('brand')} />
@@ -352,14 +335,13 @@ function MarginSettingsCard({ rows, onSave }) {
   )
 }
 
-export default function CostMaster({ currentUserName }) {
+export default function CostMaster({ currentUserName, onGoToCost }) {
   const { toast, confirm } = useUi()
   const { t, lang } = useLanguage()
   const [rows, setRows] = useState([])
   const [settings, setSettings] = useState([])
   const [loading, setLoading] = useState(true)
   const [q, setQ] = useState('')
-  const [onlyMissing, setOnlyMissing] = useState(false)
   const [modal, setModal] = useState(null)
   const [showImport, setShowImport] = useState(false)
   const [historyProduct, setHistoryProduct] = useState(null)
@@ -385,11 +367,10 @@ export default function CostMaster({ currentUserName }) {
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase()
     return rows.filter(r => {
-      if (onlyMissing && r.cost && Number(r.cost.cost_price) > 0) return false
       if (!needle) return true
       return `${r.code} ${r.name} ${r.category || ''} ${r.brand || ''}`.toLowerCase().includes(needle)
     })
-  }, [rows, q, onlyMissing])
+  }, [rows, q])
 
   const missingCount = rows.filter(r => !r.cost || !(Number(r.cost.cost_price) > 0)).length
 
@@ -420,9 +401,11 @@ export default function CostMaster({ currentUserName }) {
   // ตั้งเกณฑ์ส่วนลดมาตรฐานให้ทุกสินค้าที่มีต้นทุนแล้วในครั้งเดียว — ขั้นที่จำนวนตรงกันถูกเขียนทับ ขั้นที่ตั้งเองเพิ่มไว้ไม่หาย
   const applyStandardToAll = async () => {
     const targets = rows.filter(r => r.cost && Number(r.cost.cost_price) > 0)
-    if (!targets.length) { toast('ยังไม่มีสินค้าที่กรอกต้นทุนไว้', 'error'); return }
+    if (!targets.length) { toast('ยังไม่มีสินค้าที่มีต้นทุน — ไปกรอกที่หน้าต้นทุนสินค้าก่อน', 'error'); return }
     const noPrice = targets.filter(r => !(Number(r.cost.normal_selling_price) > 0)).length
-    const warn = noPrice ? `\n(${noPrice} รายการยังไม่มีราคาขายปกติ ขั้นบันไดจะยังไม่มีผลจนกว่าจะกรอก)` : ''
+    const noCost = rows.length - targets.length
+    const warn = (noPrice ? `\n(${noPrice} รายการยังไม่มีราคาขายปกติ ขั้นบันไดจะยังไม่มีผลจนกว่าจะกรอก)` : '')
+      + (noCost ? `\n(ข้าม ${noCost} รายการที่ยังไม่มีต้นทุน — กรอกได้ที่หน้าต้นทุนสินค้า)` : '')
     if (!(await confirm(`ตั้งขั้นบันไดมาตรฐาน ${STANDARD_PRICE_TIERS.length} ขั้นให้สินค้า ${targets.length} รายการ?${warn}`))) return
     setApplyingTiers(true)
     try {
@@ -451,7 +434,11 @@ export default function CostMaster({ currentUserName }) {
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           {missingCount > 0 && (
-            <span className="badge badge-orange" title={t('กรอกได้ที่หน้าต้นทุนสินค้า')}>{t('ยังไม่มีต้นทุน')} {missingCount} {t('รายการ')}</span>
+            // ต้นทุนไม่ได้อยู่หน้านี้แล้ว ป้ายจึงต้องพาไปที่ที่แก้ได้จริง ไม่ใช่บอกเฉยๆ แล้วปล่อยให้ไปหาเอง
+            <button className="badge badge-orange" style={{ border: 0, cursor: onGoToCost ? 'pointer' : 'default' }}
+              title={t('ไปหน้าต้นทุนสินค้าเพื่อกรอก')} onClick={() => onGoToCost?.()}>
+              {t('ยังไม่มีต้นทุน')} {missingCount} {t('รายการ')}{onGoToCost ? ' →' : ''}
+            </button>
           )}
           <button className="btn btn-outline btn-sm" onClick={applyStandardToAll} disabled={applyingTiers}>
             {applyingTiers ? t('กำลังตั้งค่า...') : t('ตั้งขั้นบันไดมาตรฐานให้ทุกสินค้า')}
@@ -462,7 +449,7 @@ export default function CostMaster({ currentUserName }) {
 
       <div style={{ fontSize: 12, color: 'var(--text-light)', marginBottom: 12 }}>
         {t('ข้อมูลในหน้านี้เห็นได้เฉพาะบัญชีและแอดมิน — เซลล์เห็นแค่ผลลัพธ์การคำนวณในหน้า "เช็คราคา" ไม่เห็นตัวเลขต้นทุน')}
-        <br />{t('ต้นทุน/ชิ้น ในตารางนี้อ่านอย่างเดียว แก้ได้ที่หน้า "ต้นทุนสินค้า" ซึ่งต้องระบุวันที่เริ่มมีผลด้วยเสมอ')}
+        <br />{t('ทุกค่าในหน้านี้คำนวณจากต้นทุน แต่ตัวต้นทุนเองอยู่ที่หน้า "ต้นทุนสินค้า" เพราะการแก้ต้นทุนต้องระบุวันที่เริ่มมีผลเสมอ')}
       </div>
 
       {settings.length > 0 && <MarginSettingsCard rows={settings} onSave={onSaveSetting} />}
@@ -481,10 +468,6 @@ export default function CostMaster({ currentUserName }) {
       <div className="filter-bar">
         <input className="filter-input" placeholder={lang === 'en' ? 'Search product...' : 'ค้นหาสินค้า...'}
           value={q} onChange={e => setQ(e.target.value)} style={{ minWidth: 260 }} />
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-          <input type="checkbox" checked={onlyMissing} onChange={e => setOnlyMissing(e.target.checked)} />
-          {t('เฉพาะที่ยังไม่ได้กรอกต้นทุน')}
-        </label>
       </div>
 
       <div className="card list-card">
@@ -494,7 +477,6 @@ export default function CostMaster({ currentUserName }) {
               <thead>
                 <tr>
                   <th>{t('รหัสสินค้า')}</th><th>{t('ชื่อสินค้า')}</th>
-                  <HelpTh id="cost" label={t('ต้นทุน/ชิ้น')} onOpen={setHelp} />
                   <HelpTh id="normal" label={t('ราคาขายปกติ')} onOpen={setHelp} />
                   <HelpTh id="floor" label="Floor Price" onOpen={setHelp} />
                   <HelpTh id="margins" label={t('เป้าหมาย/ขั้นต่ำ')} onOpen={setHelp} />
@@ -505,16 +487,12 @@ export default function CostMaster({ currentUserName }) {
               <tbody>
                 {filtered.map(r => {
                   const c = r.cost
-                  const hasCost = c && Number(c.cost_price) > 0
                   return (
                     <tr key={r.id}>
                       <td className="cm-left cm-code" style={{ fontWeight: 600, color: 'var(--navy)' }}>{r.code}</td>
                       <td className="cm-left">
                         <div className="cm-name" title={r.name}>{r.name}</div>
                         {r.category && <div className="cm-sub">{r.category}{r.brand ? ` · ${r.brand}` : ''}</div>}
-                      </td>
-                      <td style={{ fontWeight: 600 }}>
-                        {hasCost ? fmtCurrency(c.cost_price) : <span className="badge badge-orange">{t('ยังไม่ได้กรอก')}</span>}
                       </td>
                       <td>{c?.normal_selling_price ? fmtCurrency(c.normal_selling_price) : '-'}</td>
                       <td><AutoVal own={c?.floor_price} auto={c?.auto_floor_price} fmt={fmtCurrency} /></td>
@@ -534,8 +512,8 @@ export default function CostMaster({ currentUserName }) {
                       <td style={{ fontSize: 11, color: 'var(--text-light)' }}>{c?.updated_by || '-'}</td>
                       <td className="td-actions cm-actions">
                         <button className="btn btn-outline btn-xs" onClick={() => setModal(r)}>{t('แก้ไข')}</button>
-                        {hasCost && <button className="btn btn-outline btn-xs" onClick={() => setTierProduct(r)}>{t('ขั้นบันได')}{r.tiers?.length ? ` (${r.tiers.length})` : ''}</button>}
-                        {hasCost && <button className="btn btn-outline btn-xs" onClick={() => setHistoryProduct(r)}>Log</button>}
+                        <button className="btn btn-outline btn-xs" onClick={() => setTierProduct(r)}>{t('ขั้นบันได')}{r.tiers?.length ? ` (${r.tiers.length})` : ''}</button>
+                        <button className="btn btn-outline btn-xs" onClick={() => setHistoryProduct(r)}>Log</button>
                       </td>
                     </tr>
                   )

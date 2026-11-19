@@ -454,7 +454,7 @@ function AppInner({ session }) {
           )}
           {view === 'price-check' && !isFinance && <PriceCheck perm={perm} />}
           {view === 'cost' && (isFinance || isAdmin) && <CostPage currentUserName={currentUser.name} />}
-          {view === 'cost-master' && (isFinance || isAdmin) && <CostMaster currentUserName={currentUser.name} />}
+          {view === 'cost-master' && (isFinance || isAdmin) && <CostMaster currentUserName={currentUser.name} onGoToCost={() => nav('cost')} />}
           {view === 'finance-review' && (isFinance || isAdmin) && (
             <FinanceReview reloadKey={reloadKey} currentUserName={currentUser.name} perm={perm} onApprove={actions.approvePayment} onNeedInfo={actions.needInfoPayment} onMismatch={actions.mismatchPayment} onReject={actions.rejectPayment} onDelete={actions.deletePaymentRequestRow} />
           )}
