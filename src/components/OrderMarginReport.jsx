@@ -15,9 +15,18 @@ const marginColor = (m) => (m >= 25 ? 'var(--success)' : m >= 15 ? 'var(--warnin
 // ตารางนี้เป็นตัวเลขล้วน เดิมชิดซ้ายทั้งหมดทำให้หลักไม่ตรงกัน เทียบด้วยตายาก
 // และแถวแน่นจนอ่านข้ามบรรทัด จึงเพิ่มช่องไฟและจัดตัวเลขชิดขวาเฉพาะในหน้านี้
 const CSS = `
-.omr .kpi-grid{grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:14px}
-.omr .kpi-card{padding:12px 16px}
-.omr .kpi-value{font-size:20px;white-space:nowrap}
+/* การ์ดสรุปอยู่เหนือตารางออเดอร์ ทุก px ที่กินไปคือ px ที่เลื่อนดูรายการข้างล่างไม่ได้
+   จึงบีบ KPI ให้เตี้ยลงเฉพาะในหน้านี้ ไม่ไปแตะ .kpi-card ที่หน้าอื่นใช้ร่วมกัน */
+.omr .kpi-grid{grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:8px;margin-bottom:10px}
+.omr .kpi-card{padding:8px 12px}
+.omr .kpi-label{font-size:10.5px}
+.omr .kpi-value{font-size:17px;white-space:nowrap;margin-top:1px}
+.omr .kpi-sub{font-size:10.5px;margin-top:1px}
+.omr .card-body{padding-top:12px;padding-bottom:12px}
+.omr-notes-btn{background:none;border:none;padding:0;margin-top:8px;font:inherit;font-size:11px;
+               color:var(--text-light);cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.omr-notes-btn:hover{color:var(--navy)}
+.omr-notes{font-size:11px;color:var(--text-light);margin-top:6px;line-height:1.6}
 .omr-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .omr-bar .omr-sep{width:1px;height:20px;background:var(--border)}
 .omr table td{padding:10px 14px}
@@ -28,8 +37,8 @@ const CSS = `
 .omr-link{background:none;border:none;padding:0;font:inherit;color:var(--navy);font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--border)}
 .omr-link:hover{text-decoration-color:var(--navy)}
 .omr-warn{display:flex;gap:12px;align-items:center;justify-content:space-between;width:100%;text-align:left;
-          font-size:12.5px;color:#c05621;background:#fffaf0;border:1px solid #f0c36d;border-radius:7px;
-          padding:10px 13px;margin-bottom:12px;cursor:pointer;line-height:1.5}
+          font-size:12px;color:#c05621;background:#fffaf0;border:1px solid #f0c36d;border-radius:7px;
+          padding:7px 11px;margin-bottom:9px;cursor:pointer;line-height:1.45}
 .omr-warn:hover{background:#fff4e0}
 .omr-warn-link{font-weight:600;white-space:nowrap}
 .omr-sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:12px}
@@ -143,6 +152,7 @@ export default function OrderMarginReport() {
   const [exporting, setExporting] = useState(false)
   const [detailOrderId, setDetailOrderId] = useState(null)   // ออเดอร์ที่กดดูรายการสินค้า
   const [showMissing, setShowMissing] = useState(false)      // รายการบรรทัดที่ไม่มีต้นทุน
+  const [notesOpen, setNotesOpen] = useState(false)          // คำอธิบายวิธีคิด พับไว้กันกินที่
 
   useEffect(() => {
     let alive = true
@@ -340,7 +350,9 @@ export default function OrderMarginReport() {
           </button>
         )}
 
-        <div className="table-wrap" style={{ maxHeight: 420, overflow: 'auto' }}>
+        {/* ผูกกับความสูงจอ ไม่ใช่ค่าคงที่ — จอโน้ตบุ๊กเตี้ยๆ จะได้ยังเหลือที่ให้เห็นรายการออเดอร์ข้างล่าง
+            clamp ไม่ใช่ min เพราะบางบริบท (หน้าที่ซ่อนอยู่ iframe สูง 0) vh คำนวณได้ 0 แล้วตารางหายไปทั้งก้อน */}
+        <div className="table-wrap" style={{ maxHeight: 'clamp(220px, 34vh, 360px)', overflow: 'auto' }}>
           {rows.length ? (
             <table>
               <thead>
@@ -525,13 +537,20 @@ export default function OrderMarginReport() {
           </Popup>
         )}
 
-        <div style={{ fontSize: 11, color: 'var(--text-light)', marginTop: 8, lineHeight: 1.6 }}>
+        {/* เดิมกาง 5 บรรทัดตลอดเวลา กินที่ไปเกือบร้อย px ทั้งที่คนอ่านครั้งเดียวก็จำได้
+            พับไว้ก่อน ใครยังไม่รู้ก็กดอ่านได้ ไม่ได้เอาออก */}
+        <button type="button" className="omr-notes-btn" onClick={() => setNotesOpen(v => !v)}>
+          {notesOpen ? t('ซ่อนวิธีคิดตัวเลข') : t('ตัวเลขพวกนี้คิดยังไง')}
+        </button>
+        {notesOpen && (
+        <div className="omr-notes">
           <div>{t('ต้นทุนที่ใช้คือต้นทุน ณ วันที่เปิดออเดอร์ ไม่ใช่ต้นทุนวันนี้ — ออเดอร์เก่าจึงยังสะท้อนราคาทุนตอนนั้น')}</div>
           <div>{t('กำไรขั้นต้น = ยอดขาย − ต้นทุนสินค้า ยังไม่ได้หักค่าขนส่งจริงและ Buffer ตัวเลขจึงสูงกว่า Margin ในหน้าเช็คราคาเล็กน้อย')}</div>
           <div>{t('"ต้นทุนที่คิด" คือคิดต้นทุนกี่ % ของราคาเต็ม — ออเดอร์ Grade B ใช้ค่ากลางจากหน้าต้นทุนสินค้า ปรับรายออเดอร์ได้ที่ปุ่ม "ปรับ"')}</div>
           <div>{t('รายการที่ติ๊กว่า "ของแถม" ตอนเปิดออเดอร์ ไม่ถูกนับใน Margin — ต้นทุนของแถมแสดงแยกไว้ในการ์ดด้านบน')}</div>
           <div>{t('Grade B เป็นการขายเหมาสินค้าที่เสียหาย ต้นทุนต่อชิ้นจึงไม่เทียบกับการขายปกติ — ใช้ตัวกรองด้านบนเลือกได้ว่าจะเอามาคิดหรือไม่ ตัวเลขดิบไม่ได้ถูกแก้')}</div>
         </div>
+        )}
       </div>
     </div>
   )
