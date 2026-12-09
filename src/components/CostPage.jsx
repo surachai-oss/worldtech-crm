@@ -143,7 +143,7 @@ export default function CostPage({ currentUserName }) {
         </div>
       </div>
 
-      <div className="card" style={{ marginTop: 12 }}>
+      <div className="card list-card" style={{ marginTop: 12 }}>
         <div className="table-wrap">
           <table>
             <thead>
