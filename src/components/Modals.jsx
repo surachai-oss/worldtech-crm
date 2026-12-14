@@ -456,8 +456,9 @@ export function TaskModal({ initial, companies, quotations = [], defaultCompanyI
     const quot = quotations.find(q => q.id === quotId)
     setF(s => ({ ...s, quotation_id: quotId, company_id: quot?.company_id || s.company_id }))
   }
-  // due_date ไม่บังคับ ถ้าไม่ได้กรอก/เคลียร์ทิ้งจะได้ "" มา ต้องแปลงเป็น null ก่อนส่ง ไม่งั้น Postgres ปฏิเสธ (invalid input syntax for type date)
-  const submit = () => onSave({ ...f, quotation_id: f.quotation_id || null, due_date: f.due_date || null })
+  // ช่องที่ไม่บังคับและปล่อยว่างได้ จะได้ "" มา ต้องแปลงเป็น null ก่อนส่งทุกช่อง
+  // ไม่งั้น Postgres ปฏิเสธ (invalid input syntax for type uuid/date) — งานติดตามไม่บังคับเลือกบริษัท company_id จึงว่างได้จริง
+  const submit = () => onSave({ ...f, company_id: f.company_id || null, quotation_id: f.quotation_id || null, due_date: f.due_date || null })
   return (
     <ModalShell title={initial?.id ? 'แก้ไขงาน' : 'เพิ่มงานติดตาม'} onClose={onClose} onSave={submit}>
       <Field label={lang === 'en' ? 'Quotation No.' : 'เลขที่ใบเสนอราคา'}>
