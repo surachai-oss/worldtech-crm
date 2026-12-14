@@ -294,9 +294,16 @@ export async function addDealWithItems(dealFields, items) {
   const deal = await addDeal({ ...safe, value: totals.grandTotal })
   if (items?.length) {
     const rows = items.map((it, i) => ({
-      deal_id: deal.id, product_id: it.product_id, description: it.description, quantity: it.quantity, unit_price: it.unit_price, sort_order: i
+      deal_id: deal.id, product_id: it.product_id || null, description: it.description, quantity: it.quantity, unit_price: it.unit_price, sort_order: i
     }))
-    await supabase.from('deal_items').insert(rows).then(handle)
+    // รายการสินค้าพังหลังสร้างหัวดีลไปแล้ว = เหลือดีลเปล่าค้างในระบบ ที่ผูกกลับไปใบเสนอราคาไม่ทัน
+    // ลบทิ้งให้จบในตัว คนกดจะได้เห็นแค่ error แล้วกดใหม่ ไม่ต้องตามเก็บดีลซ้ำทีหลัง
+    try {
+      await supabase.from('deal_items').insert(rows).then(handle)
+    } catch (e) {
+      await deleteDeal(deal.id).catch(() => {})
+      throw e
+    }
   }
   return deal
 }
@@ -309,7 +316,7 @@ export async function updateDealWithItems(id, dealFields, items) {
   await supabase.from('deal_items').delete().eq('deal_id', id).then(handle)
   if (items?.length) {
     const rows = items.map((it, i) => ({
-      deal_id: id, product_id: it.product_id, description: it.description, quantity: it.quantity, unit_price: it.unit_price, sort_order: i
+      deal_id: id, product_id: it.product_id || null, description: it.description, quantity: it.quantity, unit_price: it.unit_price, sort_order: i
     }))
     await supabase.from('deal_items').insert(rows).then(handle)
   }
@@ -401,9 +408,15 @@ export async function addQuotationWithItems(fields, items) {
   const quot = await supabase.from('quotations').insert({ ...safe, credit_term: safe.credit_term || null, quot_no, value: totals.grandTotal }).select().single().then(handle)
   if (items?.length) {
     const rows = items.map((it, i) => ({
-      quotation_id: quot.id, product_id: it.product_id, description: it.description, quantity: it.quantity, unit_price: it.unit_price, sort_order: i
+      quotation_id: quot.id, product_id: it.product_id || null, description: it.description, quantity: it.quantity, unit_price: it.unit_price, sort_order: i
     }))
-    await supabase.from('quotation_items').insert(rows).then(handle)
+    // เหมือนดีล — รายการพังแล้วต้องไม่ทิ้งใบเสนอราคาเปล่าไว้ (เลข QT ที่กินไปแล้วยอมให้ข้าม ดีกว่ามีใบเปล่าค้าง)
+    try {
+      await supabase.from('quotation_items').insert(rows).then(handle)
+    } catch (e) {
+      await deleteQuotation(quot.id).catch(() => {})
+      throw e
+    }
   }
   return quot
 }
@@ -547,7 +560,7 @@ export async function updateQuotationWithItems(id, fields, items) {
   await supabase.from('quotation_items').delete().eq('quotation_id', id).then(handle)
   if (items?.length) {
     const rows = items.map((it, i) => ({
-      quotation_id: id, product_id: it.product_id, description: it.description, quantity: it.quantity, unit_price: it.unit_price, sort_order: i
+      quotation_id: id, product_id: it.product_id || null, description: it.description, quantity: it.quantity, unit_price: it.unit_price, sort_order: i
     }))
     await supabase.from('quotation_items').insert(rows).then(handle)
   }
