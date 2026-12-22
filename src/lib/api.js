@@ -3,6 +3,7 @@ import { TEMPLATE_SETTING_KEY, LEGACY_COMPANY_KEYS, documentLogoPath } from './d
 import { normalizeLeadSource, LEAD_SOURCE_UNKNOWN, LEAD_SOURCE_INVALID, leadSourceBucket, leadStatusBucket } from './leadOptions'
 import { toLocalDateStr, composeShippingAddress } from './format'
 import { BACKCOVER_SETTING_KEY, mergeBackCover, parseBackCover } from './catalogBackCover'
+import { linkSince, openDeals, openQuotations, pairDocs } from './dealLink'
 
 // ===== CONSTANTS (ค่าคงที่ระบบที่ไม่ให้ผู้ใช้แก้เอง) =====
 // รายการ dropdown อื่นๆ (สถานะ, stage, ประเภท ฯลฯ) ย้ายไปเป็น picklists ที่แก้ไขได้ในแอปแล้ว — ดู PicklistsContext
@@ -377,6 +378,45 @@ async function genQuotNo() {
   return data
 }
 export const updateQuotation = (id, d) => supabase.from('quotations').update(d).eq('id', id).select().single().then(handle)
+// ผูกใบเสนอราคากับดีล — เฉพาะใบที่ยังไม่ถูกผูก กันทับของที่คนอื่นเพิ่งผูกไปก่อนหน้า
+export async function linkQuotationToDeal(quotationId, dealId) {
+  const rows = await supabase.from('quotations').update({ deal_id: dealId }).eq('id', quotationId).is('deal_id', null).select('id').then(handle)
+  if (!rows.length) throw new Error('ใบเสนอราคานี้ถูกผูกกับดีลอื่นไปแล้ว')
+}
+
+const inChunks = async (ids, fn, size = 50) => {
+  const uniq = [...new Set(ids.filter(Boolean))]
+  const out = []
+  for (let i = 0; i < uniq.length; i += size) out.push(...await fn(uniq.slice(i, i + size)))
+  return out
+}
+
+// หลังนำเข้าเป็นชุด: หาคู่ที่มีอยู่แล้วของอีกฝั่งแล้วผูกให้ (เงื่อนไขจับคู่อยู่ใน dealLink.js)
+// ผูกไม่สำเร็จไม่ถือว่านำเข้าพัง เพราะเอกสารสร้างไปแล้ว — คืน linkError ให้หน้าจอเตือนแทน
+async function linkImported(kind, docs) {
+  let linked = 0
+  try {
+    if (!docs.length) return { linked }
+    const since = linkSince()
+    const load = (table) => inChunks(docs.map(d => d.company_id), ids =>
+      supabase.from(table).select('*').in('company_id', ids).gte('created_at', since).order('created_at', { ascending: false }).then(handle))
+    let candidates
+    if (kind === 'deal') candidates = openQuotations(await load('quotations'), since)
+    else {
+      const deals = await load('deals')
+      const used = await inChunks(deals.map(d => d.id), ids => supabase.from('quotations').select('deal_id').in('deal_id', ids).then(handle))
+      candidates = openDeals(deals, new Set(used.map(q => q.deal_id)), since)
+    }
+    for (const [doc, other] of pairDocs(docs, candidates)) {
+      await (kind === 'deal' ? linkQuotationToDeal(other.id, doc.id) : linkQuotationToDeal(doc.id, other.id))
+      linked++
+    }
+    return { linked }
+  } catch (e) {
+    return { linked, linkError: e.message }
+  }
+}
+
 export const updateQuotationStatus = (id, status) => updateQuotation(id, { status })
 export const updateQuotationPaymentStatus = (id, payment_status) => updateQuotation(id, { payment_status })
 export const deleteQuotation = (id) => supabase.from('quotations').delete().eq('id', id).then(handle)
@@ -449,6 +489,7 @@ export const attachQuotationItems = (quotations) => attachItems(quotations, 'quo
 // สร้างทีละใบและคืนผลรายใบ เพราะถ้า rollback ทั้งก้อนคนกรอกจะไม่รู้ว่าพังที่ใบไหน
 export async function bulkImportDeals(groups, { proposerName = '', defaultStage = 'Lead' } = {}) {
   const created = []
+  const docs = []
   const failed = []
   for (const g of groups) {
     try {
@@ -465,12 +506,13 @@ export async function bulkImportDeals(groups, { proposerName = '', defaultStage 
         discount_type: g.discount_type || null,
         discount_value: Number(g.discount_value) || 0,
       }, g.items)
+      docs.push(deal)
       created.push({ ref: g.ref, quot_no: deal.name, subject: g.subject })
     } catch (e) {
       failed.push({ ref: g.ref, subject: g.subject, message: e.message })
     }
   }
-  return { created, failed }
+  return { created, failed, ...await linkImported('deal', docs) }
 }
 
 // นำเข้าออเดอร์เป็นชุด — 1 แถว = 1 ออเดอร์ เปิดจากใบเสนอราคาที่ระบุ
@@ -526,6 +568,7 @@ export async function bulkImportOrders(rows, { currentUser, companiesById = new 
 
 export async function bulkImportQuotations(groups, { proposerName = '', salePhone = '', note = '' } = {}) {
   const created = []
+  const docs = []
   const failed = []
   for (const g of groups) {
     try {
@@ -544,12 +587,13 @@ export async function bulkImportQuotations(groups, { proposerName = '', salePhon
         proposer_name: proposerName || null,           // คนกดนำเข้าคือผู้เสนอราคา เหมือนตอนสร้างจากฟอร์ม
         payment_status: 'ยังไม่ชำระ',
       }, g.items)
+      docs.push(quot)
       created.push({ ref: g.ref, quot_no: quot.quot_no, subject: g.subject })
     } catch (e) {
       failed.push({ ref: g.ref, subject: g.subject, message: e.message })
     }
   }
-  return { created, failed }
+  return { created, failed, ...await linkImported('quotation', docs) }
 }
 
 // แก้ไขใบเสนอราคา — ลบรายการเดิมทั้งหมดแล้วใส่ชุดใหม่ทั้งหมด (แบบเดียวกับดีล)

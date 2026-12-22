@@ -13,7 +13,7 @@ import EditableSelect from './EditableSelect'
 import SignedQuotationControl from './SignedQuotationControl'
 import Pagination from './Pagination'
 
-export default function Quotations({ perm, reloadKey, settings, deals, isAdmin, companies = [], currentUser, onNav, onAdd, onEdit, onCopy, onStatusChange, onDelete, onCreateDeal }) {
+export default function Quotations({ onChanged, perm, reloadKey, settings, deals, isAdmin, companies = [], currentUser, onNav, onAdd, onEdit, onCopy, onStatusChange, onDelete, onCreateDeal }) {
   const { toast } = useUi()
   const { t, lang } = useLanguage()
   const { list } = usePicklists()
@@ -160,7 +160,7 @@ export default function Quotations({ perm, reloadKey, settings, deals, isAdmin, 
           kind="quotation"
           companies={companies} currentUser={currentUser} settings={settings} creditTerms={list('credit_terms')}
           onClose={() => setShowImport(false)}
-          onImported={() => setLocalBump(b => b + 1)}
+          onImported={() => { setLocalBump(b => b + 1); onChanged?.() }}
         />
       )}
     </div>

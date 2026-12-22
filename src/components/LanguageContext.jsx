@@ -136,6 +136,9 @@ export const EN_DICT = {
   'จัดการ': 'Actions',
   'ไม่ระบุวันที่': 'No date',
   'ออกใบเสนอราคา': 'Create Quotation',
+  'ผูกกับใบเสนอราคาให้แล้ว': 'Linked to quotations:',
+  'ผูกกับดีลให้แล้ว': 'Linked to deals:',
+  'นำเข้าแล้ว แต่ผูกดีลกับใบเสนอราคาไม่ครบ': 'Imported, but not all deals and quotations were linked',
   'วันที่คาดว่าปิดดีล': 'Expected Close Date',
   'วันที่ต้อง Follow up': 'Follow-up Date',
 

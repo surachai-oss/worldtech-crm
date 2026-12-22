@@ -157,7 +157,7 @@ function DealsTab({ deals, quotations, perm, onAdd, onEdit, onDelete, onCreateQu
                   <td style={{ fontSize: 12 }}>{d.owner || '-'}</td>
                   <td className="td-actions">
                     {canEdit(d, perm) && <button className="btn btn-outline btn-xs" onClick={() => onEdit(d)}>{t('แก้ไข')}</button>}
-                    {canEdit(d, perm) && <button className="btn btn-secondary btn-xs" onClick={() => onCreateQuotation(d)}>{t('ออกใบเสนอราคา')}</button>}
+                    {canEdit(d, perm) && !qCount && <button className="btn btn-secondary btn-xs" onClick={() => onCreateQuotation(d)}>{t('ออกใบเสนอราคา')}</button>}
                     {adminOnlyDelete(perm) && <button className="btn btn-danger btn-xs" onClick={() => onDelete(d.id)}>{t('ลบ')}</button>}
                   </td>
                 </tr>

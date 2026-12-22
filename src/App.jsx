@@ -25,6 +25,7 @@ import CatalogBuilder from './components/CatalogBuilder'
 import NotificationBell from './components/NotificationBell'
 import UserGuideModal from './components/UserGuideModal'
 import { PicklistsProvider } from './components/PicklistsContext'
+import { findMatch, openDeals, openQuotations } from './lib/dealLink'
 import { CompanyModal, ContactModal, DealModal, ActivityModal, TaskModal, QuotationModal, LeadModal } from './components/Modals'
 import DocumentSettings from './components/DocumentSettings'
 import OrderModal from './components/OrderModal'
@@ -197,6 +198,12 @@ function AppInner({ session }) {
     },
     // ก็อปรายการสินค้า+บริษัทจากดีลไปตั้งต้นใบเสนอราคาใหม่ กันเซลล์ต้องกรอกซ้ำ — ผูก deal_id ไว้ให้เลย แก้ต่อในใบเสนอราคาได้อิสระไม่กระทบดีลเดิม
     createQuotationFromDeal: async (deal) => {
+      // มีใบเสนอราคาของงานเดียวกันอยู่แล้วแต่ยังไม่ผูก (เช่นนำเข้าจากไฟล์) — เสนอให้ผูกแทน กันสร้างซ้ำ
+      const match = findMatch(deal, openQuotations(data.quotations))
+      if (match && await confirm(`มีใบเสนอราคา ${match.quot_no} ที่บริษัท หัวข้อ และมูลค่าตรงกับดีลนี้อยู่แล้ว ต้องการใช้ใบเดิม หรือสร้างใบใหม่?`, { yes: 'ใช้ใบเดิม', no: 'สร้างใบใหม่', tone: 'btn-primary' })) {
+        await run(() => api.linkQuotationToDeal(match.id, deal.id), `ผูกกับใบเสนอราคา ${match.quot_no} แล้ว`)
+        return
+      }
       try {
         const rows = await api.listDealItems(deal.id)
         const items = rows.map(r => ({ product_id: r.product_id || '', description: r.description || r.product?.name || '', quantity: r.quantity, unit_price: r.unit_price }))
@@ -205,6 +212,12 @@ function AppInner({ session }) {
     },
     // ก็อปรายการสินค้า+บริษัทจากใบเสนอราคาไปตั้งต้นดีลใหม่ — ผูกกลับไปที่ deal_id ของใบเสนอราคานี้หลังบันทึกดีลสำเร็จ (ดู saveDeal)
     createDealFromQuotation: async (quot) => {
+      const used = new Set(data.quotations.map(q => q.deal_id).filter(Boolean))
+      const match = findMatch(quot, openDeals(data.deals, used))
+      if (match && await confirm(`มีดีล "${match.name}" (${match.stage}) ที่บริษัท หัวข้อ และมูลค่าตรงกับใบนี้อยู่แล้ว ต้องการใช้ดีลเดิม หรือสร้างดีลใหม่?`, { yes: 'ใช้ดีลเดิม', no: 'สร้างดีลใหม่', tone: 'btn-primary' })) {
+        await run(() => api.linkQuotationToDeal(quot.id, match.id), 'ผูกกับดีลเดิมแล้ว')
+        return
+      }
       try {
         const rows = await api.listQuotationItems(quot.id)
         const items = rows.map(r => ({ product_id: r.product_id || '', description: r.description || '', quantity: r.quantity, unit_price: r.unit_price }))
@@ -473,7 +486,7 @@ function AppInner({ session }) {
             <Tasks perm={perm} reloadKey={reloadKey} onNavCompany={(id) => nav('company-detail', id)} onAdd={() => actions.addTask(null)} onEdit={actions.editTask} onComplete={actions.completeTask} onDelete={actions.deleteTask} />
           )}
           {view === 'quotations' && (
-            <Quotations perm={perm} reloadKey={reloadKey} settings={settings} deals={data.deals} isAdmin={isAdmin} companies={data.companies} currentUser={currentUser} onNav={nav} onAdd={() => actions.addQuotation(null)} onEdit={actions.editQuotation} onCopy={actions.copyQuotation} onStatusChange={actions.quotStatus} onPaymentStatusChange={actions.quotPaymentStatus} onDelete={actions.deleteQuotation} onCreateDeal={actions.createDealFromQuotation} />
+            <Quotations onChanged={reload} perm={perm} reloadKey={reloadKey} settings={settings} deals={data.deals} isAdmin={isAdmin} companies={data.companies} currentUser={currentUser} onNav={nav} onAdd={() => actions.addQuotation(null)} onEdit={actions.editQuotation} onCopy={actions.copyQuotation} onStatusChange={actions.quotStatus} onPaymentStatusChange={actions.quotPaymentStatus} onDelete={actions.deleteQuotation} onCreateDeal={actions.createDealFromQuotation} />
           )}
           {view === 'orders' && (
             <Orders reloadKey={reloadKey} companies={data.companies} quotations={data.quotations} perm={perm} currentUser={currentUser} settings={settings} onAdd={actions.addOrder} onCancel={actions.cancelOrder} onChanged={reload} />

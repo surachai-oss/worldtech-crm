@@ -135,6 +135,7 @@ export default function ImportDocsModal({
       setResult(r)
       if (r.created.length) {
         toast(lang === 'en' ? `Imported ${r.created.length}` : `นำเข้าสำเร็จ ${r.created.length} ${cfg.unit}`, r.failed.length ? 'warning' : 'success')
+        if (r.linkError) toast(t('นำเข้าแล้ว แต่ผูกดีลกับใบเสนอราคาไม่ครบ') + ': ' + r.linkError, 'warning')
         onImported()
       }
       if (r.failed.length && !r.created.length) toast(t('นำเข้าไม่สำเร็จสักรายการ'), 'error')
@@ -161,6 +162,7 @@ export default function ImportDocsModal({
             <>
               <div style={{ display: 'flex', gap: 16, marginBottom: 12 }}>
                 <span style={{ color: 'var(--success)', fontWeight: 600 }}>{t('สำเร็จ')} {result.created.length} {t(cfg.unit)}</span>
+                {result.linked > 0 && <span style={{ fontWeight: 600 }}>{t(kind === 'deal' ? 'ผูกกับใบเสนอราคาให้แล้ว' : 'ผูกกับดีลให้แล้ว')} {result.linked} {t(cfg.unit)}</span>}
                 {result.failed.length > 0 && <span style={{ color: 'var(--danger)', fontWeight: 600 }}>{t('ไม่สำเร็จ')} {result.failed.length} {t(cfg.unit)}</span>}
               </div>
               {result.created.length > 0 && (

@@ -13,8 +13,8 @@ export function UiProvider({ children }) {
     setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 3500)
   }, [])
 
-  const confirm = useCallback((msg) => {
-    setConfirmState(msg)
+  const confirm = useCallback((msg, { yes = 'ยืนยัน', no = 'ยกเลิก', tone = 'btn-danger' } = {}) => {
+    setConfirmState({ msg, yes, no, tone })
     return new Promise(resolve => { resolveRef.current = resolve })
   }, [])
 
@@ -36,10 +36,10 @@ export function UiProvider({ children }) {
       {confirmState && (
         <div id="confirm-overlay">
           <div className="confirm-box">
-            <div className="confirm-msg">{confirmState}</div>
+            <div className="confirm-msg">{confirmState.msg}</div>
             <div className="confirm-btns">
-              <button className="btn btn-outline" onClick={() => resolveConfirm(false)}>ยกเลิก</button>
-              <button className="btn btn-danger" onClick={() => resolveConfirm(true)}>ยืนยัน</button>
+              <button className="btn btn-outline" onClick={() => resolveConfirm(false)}>{confirmState.no}</button>
+              <button className={`btn ${confirmState.tone}`} onClick={() => resolveConfirm(true)}>{confirmState.yes}</button>
             </div>
           </div>
         </div>
