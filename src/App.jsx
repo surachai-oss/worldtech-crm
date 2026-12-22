@@ -467,7 +467,7 @@ function AppInner({ session }) {
             <Leads perm={perm} reloadKey={reloadKey} onNavCompany={(id) => nav('company-detail', id)} onAdd={actions.addLead} onEdit={actions.editLead} onCreateCompany={actions.convertLeadToCompany} onStatusChange={actions.leadStatus} onDelete={actions.deleteLead} onLogActivity={actions.logLeadActivity} />
           )}
           {view === 'deals' && (
-            <Deals perm={perm} deals={data.deals} companies={data.companies} quotations={data.quotations} currentUser={currentUser} onChanged={() => setReloadKey(k => k + 1)} onAdd={() => actions.addDeal(null)} onAddStage={actions.addDealStage} onEdit={actions.editDeal} onDelete={actions.deleteDeal} onMoveStage={actions.moveDealStage} onCreateQuotation={actions.createQuotationFromDeal} />
+            <Deals perm={perm} deals={data.deals} companies={data.companies} quotations={data.quotations} currentUser={currentUser} onChanged={reload} onAdd={() => actions.addDeal(null)} onAddStage={actions.addDealStage} onEdit={actions.editDeal} onDelete={actions.deleteDeal} onMoveStage={actions.moveDealStage} onCreateQuotation={actions.createQuotationFromDeal} />
           )}
           {view === 'tasks' && (
             <Tasks perm={perm} reloadKey={reloadKey} onNavCompany={(id) => nav('company-detail', id)} onAdd={() => actions.addTask(null)} onEdit={actions.editTask} onComplete={actions.completeTask} onDelete={actions.deleteTask} />
